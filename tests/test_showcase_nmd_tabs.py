@@ -400,3 +400,17 @@ def test_every_nmd_class_chart_names_every_bar() -> None:
     assert "autoSkip: false" in app
     for canvas in ("chart-change", "chart-dnbr", "chart-l2", "chart-grazing-nmd"):
         assert re.search(rf"classBarOptions\([^;]*'{canvas}'", app, re.S), canvas
+
+
+def test_chart_data_holds_only_the_charts_the_page_draws() -> None:
+    data = json.loads((REPO / "docs/data/chart-data.json").read_text())
+    app = (REPO / "docs/js/app.js").read_text()
+    assert {key for key in data if key != "_meta"} == set(re.findall(r"CHART_DATA\.(\w+)", app))
+    assert "prithvi" not in data and "chart-prithvi" not in app
+
+
+def test_the_grazing_meta_holds_no_stale_nmd_numbers_and_the_page_does_not_read_it() -> None:
+    meta = json.loads((SHOWCASE / "grazing/grazing_meta.json").read_text())
+    assert "nmd_within_lpis" not in meta  # NMD inside the blocks is the MANIFEST's lpis_blocks
+    for path in [*(REPO / "docs/js").glob("*.js"), *(REPO / "docs").glob("*.html")]:
+        assert "grazing_meta" not in path.read_text(), path.name

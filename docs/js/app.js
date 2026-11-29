@@ -962,39 +962,6 @@
             if (d) built['chart-dnbr'] = true;
         }
 
-        // Prithvi (canvas may not exist in current HTML — safeChart returns
-        // null and we mark built so we don't keep retrying on every tab switch)
-        if (!built['chart-prithvi'] && CHART_DATA.prithvi && CHART_DATA.prithvi.labels.length > 0) {
-            var canvas = document.getElementById('chart-prithvi');
-            if (!canvas) {
-                built['chart-prithvi'] = true;  // canvas removed from HTML; stop trying
-            } else {
-                var p = safeChart('chart-prithvi', function() { return {
-                    type: 'bar',
-                    data: {
-                        labels: CHART_DATA.prithvi.labels,
-                        datasets: CHART_DATA.prithvi.classes.map(function(cls) {
-                            return {
-                                label: cls.label, data: cls.data,
-                                backgroundColor: cls.color, borderColor: cls.border, borderWidth: 1
-                            };
-                        })
-                    },
-                    options: {
-                        indexAxis: 'y', responsive: true,
-                        plugins: {legend:{position:'top'}},
-                        scales: {
-                            x: {stacked:true, beginAtZero:true, max:100,
-                                title:{display:true, text:'Andel (%)'},
-                                grid:{color:'rgba(255,255,255,0.04)'}},
-                            y: {stacked:true, grid:{display:false}}
-                        }
-                    }
-                }; });
-                if (p) built['chart-prithvi'] = true;
-            }
-        }
-
         // Grazing
         if (CHART_DATA.grazing) {
             var g = CHART_DATA.grazing;
