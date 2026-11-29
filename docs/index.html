@@ -160,7 +160,7 @@
 
                 <h3>Båtdetektering (YOLO) — AI-objektdetektering</h3>
                 <p>
-                    Båtdetekteringen använder YOLO11s (You Only Look Once, version 11 small), en modern AI-modell för objektdetektering i realtid. YOLO-arkitekturen bygger på ett djupt konvolutionellt neuralt nätverk (CNN) som analyserar hela bilden i ett enda steg — till skillnad från äldre metoder som först föreslår kandidatområden och sedan klassificerar dem separat. Modellen har tränats på satellitbilder av båtar och delar in bilden i ett rutnät där varje cell förutsäger bounding boxes (rektanglar) och sannolikheter för att en båt finns. Överlappande detektioner filtreras med Non-Maximum Suppression (NMS). En NMD-baserad landmask säkerställer att enbart detektioner på vatten behålls, vilket eliminerar falsklarm på land. Varje detekterad båt markeras med en cyan-färgad ruta i bilden.
+                    Båtdetekteringen använder YOLO11s (You Only Look Once, version 11 small), en modern AI-modell för objektdetektering i realtid. YOLO-arkitekturen bygger på ett djupt konvolutionellt neuralt nätverk (CNN) som analyserar hela bilden i ett enda steg — till skillnad från äldre metoder som först föreslår kandidatområden och sedan klassificerar dem separat. Modellen har tränats på satellitbilder av båtar och delar in bilden i ett rutnät där varje cell förutsäger bounding boxes (rektanglar) och sannolikheter för att en båt finns. Överlappande detektioner filtreras med Non-Maximum Suppression (NMS). Detektioner vars mittpunkt inte ligger på vatten enligt Sentinel-2:s scenklassning (SCL-klass 6) tas bort, vilket eliminerar falsklarm på land. Varje detekterad båt markeras med en cyan-färgad ruta i bilden.
                     <br><em>Källa: Mäyrä, J. et al., 2025. &quot;Mapping recreational marine traffic from Sentinel-2 imagery using YOLO object detection models.&quot; Remote Sensing of Environment, 326, 114791. <a href="https://doi.org/10.1016/j.rse.2025.114791" target="_blank">DOI</a>; Jocher, G. et al., 2024. &quot;Ultralytics YOLO11.&quot; <a href="https://docs.ultralytics.com/" target="_blank">docs.ultralytics.com</a>; Redmon, J. et al., 2016. &quot;You Only Look Once: Unified, Real-Time Object Detection.&quot; CVPR 2016.</em>
                 </p>
 
@@ -171,7 +171,7 @@
 
                 <h3>NMD — Nationellt Marktäckedata</h3>
                 <p>
-                    NMD (Nationellt Marktäckedata) är Sveriges rikstäckande kartläggning av marktäcke och markanvändning, producerad av Naturvårdsverket. Datat har 10 meters upplösning och klassificerar marken i över 25 kategorier — från tallskog och granskog till åkermark, bebyggelse och vatten. I den marina analysen fyller NMD en dubbel funktion: dels som bakgrundsinformation som visar vilka landtyper som finns längs kusten, dels som landmask för båtdetekteringen. Genom att identifiera vilka pixlar som är land respektive vatten kan analyskedjan filtrera bort falsklarm på land och begränsa detektionerna till sjö- och havsområden.
+                    NMD (Nationellt Marktäckedata) är Sveriges rikstäckande kartläggning av marktäcke och markanvändning, producerad av Naturvårdsverket. Datat har 10 meters upplösning. Fliken visar NMD 2023 (basskikt v2.1), som delar in marken i 55 klasser — från tallskog och granskog till åkermark, bebyggelse och vatten — med Naturvårdsverkets egna klasser och färger. I den marina analysen är NMD bakgrundsinformation som visar vilka landtyper som finns längs kusten: 64,2% av området är vatten. NMD används inte som landmask. Båtdetekteringen filtrerar på Sentinel-2:s scenklassning (SCL), som visar vattnet vid själva bildtillfället.
                     <br><em>Källa: Naturvårdsverket, &quot;Nationellt Marktäckedata (NMD).&quot; <a href="https://www.naturvardsverket.se/verktyg-och-tjanster/kartor-och-karttjanster/nationella-marktackedata/" target="_blank">naturvardsverket.se</a></em>
                 </p>
 
@@ -183,7 +183,7 @@
 
                 <h3>NDWI — Vattenindex</h3>
                 <p>
-                    NDWI (Normalized Difference Water Index) mäter förekomsten av vatten och fuktighet i landskapet. Det beräknas som (Grön − NIR) / (Grön + NIR) med band B03 och B08. Positiva värden (blått på kartan) indikerar öppet vatten, medan negativa värden visar torr mark. I den marina analysen ger NDWI en tydlig bild av gränsen mellan land och vatten samt hjälper till att identifiera grunda vattenområden, inlopp och vikar. Indexet kompletterar NMD-landmasken genom att visa vattenytor med högre detaljeringsgrad.
+                    NDWI (Normalized Difference Water Index) mäter förekomsten av vatten och fuktighet i landskapet. Det beräknas som (Grön − NIR) / (Grön + NIR) med band B03 och B08. Positiva värden (blått på kartan) indikerar öppet vatten, medan negativa värden visar torr mark. I den marina analysen ger NDWI en tydlig bild av gränsen mellan land och vatten samt hjälper till att identifiera grunda vattenområden, inlopp och vikar. Indexet kompletterar NMD:s vattenklasser genom att visa vattenytan vid själva bildtillfället.
                     <br><em>Källa: McFeeters, S.K., 1996. &quot;The use of the Normalized Difference Water Index (NDWI) in the delineation of open water features.&quot; Int. J. Remote Sensing, 17(7).</em>
                 </p>
 
@@ -207,7 +207,7 @@
 
                 <h3>Båtdetektering (YOLO) — AI-objektdetektering</h3>
                 <p>
-                    YOLO11s (You Only Look Once, version 11 small) detekterar fartyg i ett enda steg genom ett djupt CNN som analyserar hela bilden simultant. En NMD-baserad landmask säkerställer att enbart detektioner på vatten behålls. Varje detekterat fartyg markeras med en cyan-färgad ruta. I sundet detekterades 54 fartyg.
+                    YOLO11s (You Only Look Once, version 11 small) detekterar fartyg i ett enda steg genom ett djupt CNN som analyserar hela bilden simultant. Detektioner vars mittpunkt inte ligger på vatten enligt Sentinel-2:s scenklassning (SCL-klass 6) tas bort. Varje detekterat fartyg markeras med en cyan-färgad ruta. I sundet detekterades 54 fartyg.
                     <br><em>Källa: Mäyrä, J. et al., 2025. &quot;Mapping recreational marine traffic from Sentinel-2 imagery using YOLO object detection models.&quot; Remote Sensing of Environment, 326, 114791. <a href="https://doi.org/10.1016/j.rse.2025.114791" target="_blank">DOI</a>; Jocher, G. et al., 2024. &quot;Ultralytics YOLO11.&quot; <a href="https://docs.ultralytics.com/" target="_blank">docs.ultralytics.com</a></em>
                 </p>
 
@@ -224,7 +224,7 @@
 
                 <h3>NMD, NDVI, NDWI, COT</h3>
                 <p>
-                    Samma spektrala index och stöddatalager som i den marina Bohuslän-analysen. Öresund ligger delvis utanför NMD:s täckningsområde (dansk sida, 65% oklassificerat). Den svenska sidan visar Helsingborg med bebyggelse, infrastruktur och hav. NDVI och NDWI ger spektrala karakteristiker av vattenytan, och COT verifierar molnfria förhållanden (94.7% klart).
+                    Samma spektrala index och stöddatalager som i den marina Bohuslän-analysen, med NMD 2023 i Naturvårdsverkets egna klasser och färger. Öresund ligger delvis utanför NMD:s täckningsområde: den danska sidan, 65,3% av området, är grå. Den svenska sidan visar Helsingborg med bebyggelse och vägar, och 27,8% av området är hav. NDVI och NDWI ger spektrala karakteristiker av vattenytan, och COT verifierar molnfria förhållanden (94.7% klart).
                 </p>
             </div>
         </div>
@@ -1584,7 +1584,7 @@ python demos/cloud_models/run_comparison.py</pre>
                     <canvas id="chart-grazing-conf"></canvas>
                 </div>
                 <div class="chart-card">
-                    <h3>NMD marktäcke inom betesblock</h3>
+                    <h3>NMD 2023 marktäcke inom betesblock</h3>
                     <canvas id="chart-grazing-nmd"></canvas>
                 </div>
             </div>
@@ -1628,7 +1628,7 @@ python demos/cloud_models/run_comparison.py</pre>
 
                 <h3>NMD — Nationellt Marktäckedata</h3>
                 <p>
-                    NMD (Nationellt Marktäckedata) är Sveriges rikstäckande kartläggning av marktäcke och markanvändning, producerad av Naturvårdsverket. Datat har 10 meters upplösning och klassificerar marken i över 25 kategorier — från tallskog och granskog till åkermark, bebyggelse och vatten. I betesmarksanalysen korsrefereras NMD med LPIS-polygonerna för att verifiera vilka markklasser som faktiskt ligger inom de registrerade betesblockens gränser. Detta avslöjar t.ex. om ett betesblock innehåller skog, våtmark eller åkermark utöver den förväntade gräsmarken.
+                    NMD (Nationellt Marktäckedata) är Sveriges rikstäckande kartläggning av marktäcke och markanvändning, producerad av Naturvårdsverket. Datat har 10 meters upplösning. Fliken visar NMD 2023 (basskikt v2.1), som delar in marken i 55 klasser — från tallskog och granskog till åkermark, bebyggelse och vatten — med Naturvårdsverkets egna klasser och färger. I betesmarksanalysen korsrefereras NMD med LPIS-polygonerna för att verifiera vilka markklasser som faktiskt ligger inom de registrerade betesblockens gränser. Detta avslöjar t.ex. om ett betesblock innehåller skog, våtmark eller åkermark utöver den förväntade gräsmarken. Inom de 80 betesblocken är 63,9% öppen fastmark, mest gräsdominerad mark, 27,3% skogsmark och 7,4% öppen våtmark. Diagrammet visar klasserna; klasser under 1% av blockens yta delar en stapel.
                     <br><em>Källa: Naturvårdsverket, &quot;Nationellt Marktäckedata (NMD).&quot; <a href="https://www.naturvardsverket.se/verktyg-och-tjanster/kartor-och-karttjanster/nationella-marktackedata/" target="_blank">naturvardsverket.se</a></em>
                 </p>
 
@@ -1776,8 +1776,8 @@ python demos/cloud_models/run_comparison.py</pre>
     <script src="js/vendor/leaflet.min.js"></script>
     <script src="js/vendor/leaflet-sync.js"></script>
     <script src="js/vendor/chart.min.js"></script>
-    <script src="js/tab-data.js?v=28"></script>
-    <script src="js/app.js?v=20"></script>
+    <script src="js/tab-data.js?v=29"></script>
+    <script src="js/app.js?v=21"></script>
     <script src="js/films.js?v=2"></script>
     <script src="js/era5-gallery.js?v=2"></script>
     <script src="js/cloud-models-gallery.js?v=1"></script>

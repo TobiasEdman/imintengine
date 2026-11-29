@@ -15,26 +15,6 @@ var S1_SCORE_RAMP = [
 
 // ── Shared legend definitions (reused across tabs) ──────────────────
 var LEGENDS = {
-    nmd: [
-        {color:'#006400',label:'Tallskog'},{color:'#228B22',label:'Granskog'},
-        {color:'#32CD32',label:'Lövskog'},{color:'#3CB371',label:'Blandskog'},
-        {color:'#90EE90',label:'Temp. ej skog'},{color:'#2E4F2E',label:'Sumpsk. tall'},
-        {color:'#3A5F3A',label:'Sumpsk. gran'},{color:'#4A7F4A',label:'Sumpsk. löv'},
-        {color:'#5A8F5A',label:'Sumpsk. bland'},{color:'#7AAF7A',label:'Sumpsk. temp'},
-        {color:'#8B5A2B',label:'Öpp. våtmark'},{color:'#FFD700',label:'Åkermark'},
-        {color:'#C8AD7F',label:'Öpp. mark bar'},{color:'#D2B48C',label:'Öpp. mark veg.'},
-        {color:'#FF0000',label:'Byggnader'},{color:'#FF4500',label:'Infrastruktur'},
-        {color:'#FF6347',label:'Vägar'},{color:'#0000FF',label:'Sjöar'},
-        {color:'#1E90FF',label:'Hav'}
-    ],
-    nmd_grazing: [
-        {color:'#FFD700',label:'Åkermark'},{color:'#D2B48C',label:'Öpp. mark veg.'},
-        {color:'#50B43C',label:'Ädellövskog'},{color:'#32CD32',label:'Triviallöv'},
-        {color:'#228B22',label:'Granskog'},{color:'#46A064',label:'Blandskog'},
-        {color:'#006400',label:'Tallskog'},{color:'#4A7F4A',label:'Skog våtmark'},
-        {color:'#8B5A2B',label:'Öpp. våtmark'},{color:'#FF0000',label:'Bebyggelse'},
-        {color:'#0000FF',label:'Vatten'}
-    ],
     ndvi: [
         {color:'#a50026',label:'-1.0'},{color:'#f46d43',label:'-0.5'},
         {color:'#fee08b',label:'0.0'},{color:'#a6d96a',label:'0.5'},
@@ -341,6 +321,89 @@ LEGENDS.fire_nmd_2023 = [
     {color:'#ffbe7e',label:'Frisk-fuktig gräsdominerad mark'}
 ];
 
+// NMD 2023 on the Betesmark, Marin (fritid), Sjöfart and Vegetationskant tabs,
+// drawn by scripts/showcase_nmd_tabs.py in Naturvårdsverket's own classes and
+// colours (NMD2023bas_v2_1.qml), grey outside NMD 2023's coverage. Each tab's
+// legend lists the classes present in its image, in the style's order, as its
+// docs/showcase/<tab>/MANIFEST.json records them (checked by
+// tests/test_showcase_nmd_tabs.py).
+var NMD_2023_CLASSES = {
+    0:     {color:'#808080',label:'Utanför NMD 2023'},
+    3:     {color:'#ffffbc',label:'Åkermark (underindelning saknas)'},
+    23:    {color:'#28dc82',label:'Låg fjällskog på våtmark'},
+    43:    {color:'#00f000',label:'Låg fjällskog på fastmark'},
+    51:    {color:'#581313',label:'Exploaterad mark, byggnad'},
+    52:    {color:'#e24549',label:'Exploaterad mark, ej byggnad eller väg/järnväg'},
+    53:    {color:'#161616',label:'Exploaterad mark, väg/järnväg'},
+    54:    {color:'#8c1964',label:'Exploaterad mark, torvtäkt'},
+    61:    {color:'#6699cc',label:'Sjö och vattendrag'},
+    62:    {color:'#89ccf9',label:'Hav'},
+    111:   {color:'#6d8b05',label:'Tallskog på fastmark'},
+    112:   {color:'#2c5f00',label:'Granskog på fastmark'},
+    113:   {color:'#4e6f00',label:'Barrblandskog på fastmark'},
+    114:   {color:'#38a800',label:'Lövblandad barrskog på fastmark'},
+    115:   {color:'#4be600',label:'Triviallövskog på fastmark'},
+    116:   {color:'#aaff00',label:'Ädellövskog på fastmark'},
+    117:   {color:'#96e600',label:'Triviallövskog med ädellövinslag på fastmark'},
+    118:   {color:'#cdcd66',label:'Temporärt ej skog på fastmark'},
+    121:   {color:'#588b54',label:'Tallskog på våtmark'},
+    122:   {color:'#2f5e50',label:'Granskog på våtmark'},
+    123:   {color:'#22735a',label:'Barrblandskog våtmark'},
+    124:   {color:'#43876f',label:'Lövblandad barrskog på våtmark'},
+    125:   {color:'#88cd9b',label:'Triviallövskog på våtmark'},
+    126:   {color:'#a4f578',label:'Ädellövskog på våtmark'},
+    127:   {color:'#abcd78',label:'Triviallövskog med ädellövinslag på våtmark'},
+    128:   {color:'#888844',label:'Temporärt ej skog på våtmark'},
+    200:   {color:'#c29cd5',label:'Öppen våtmark (underindelning saknas)'},
+    211:   {color:'#884464',label:'Buskmyr'},
+    212:   {color:'#cd6699',label:'Ristuvemyr'},
+    213:   {color:'#f579b6',label:'Fastmattemyr, mager'},
+    214:   {color:'#d59dbb',label:'Fastmattemyr, frodig'},
+    215:   {color:'#73004b',label:'Sumpkärr'},
+    216:   {color:'#a80084',label:'Mjukmattemyr'},
+    217:   {color:'#e600a9',label:'Lösbottenmyr'},
+    218:   {color:'#ff00c5',label:'Övrig öppen myr'},
+    221:   {color:'#6d4286',label:'Våtmark med buskar'},
+    222:   {color:'#a866cc',label:'Risdominerad våtmark'},
+    223:   {color:'#aa66cd',label:'Gräsdominerad våtmark, mager'},
+    224:   {color:'#c979f5',label:'Gräsdominerad våtmark, frodvuxen'},
+    225:   {color:'#c29ed6',label:'Gräsdominerad våtmark, högvuxen'},
+    226:   {color:'#4b0073',label:'Mossdominerad våtmark'},
+    227:   {color:'#8400a8',label:'Våtmark utan växttäcke'},
+    228:   {color:'#a900e6',label:'Övrig öppen våtmark'},
+    230:   {color:'#86cc66',label:'Låg fjällskog på övrig våtmark'},
+    411:   {color:'#e0e0e0',label:'Öppen mark utan vegetation (ej glaciär eller varaktigt snöfält)'},
+    412:   {color:'#ffffff',label:'Glaciär'},
+    413:   {color:'#ffbde8',label:'Varaktigt snöfält'},
+    4211:  {color:'#ccd69e',label:'Torr buskdominerad mark'},
+    4212:  {color:'#abc8a6',label:'Frisk buskdominerad mark'},
+    4213:  {color:'#9eb591',label:'Frisk-fuktig buskdominerad mark'},
+    4221:  {color:'#d6c29e',label:'Torr risdominerad mark'},
+    4222:  {color:'#cdaa66',label:'Frisk risdominerad mark'},
+    4223:  {color:'#886f44',label:'Frisk-fuktig risdominerad mark'},
+    4231:  {color:'#ffebae',label:'Torr gräsdominerad mark'},
+    4232:  {color:'#ffd27e',label:'Frisk gräsdominerad mark'},
+    4233:  {color:'#ffbe7e',label:'Frisk-fuktig gräsdominerad mark'}
+};
+var NMD_2023_TAB_CLASSES = {
+    grazing:           [3,51,52,53,54,61,111,112,113,114,115,116,117,118,121,122,123,124,125,126,
+                        127,128,200,211,212,213,214,215,216,217,221,222,223,224,225,226,227,411,
+                        4211,4212,4213,4221,4222,4223,4231,4232,4233],
+    marine_leisure:    [3,51,52,53,61,62,111,112,113,114,115,116,117,118,121,122,123,124,125,200,
+                        211,212,213,214,215,216,217,221,222,223,224,225,226,227,411,4211,4212,4213,
+                        4221,4222,4223,4231,4232,4233],
+    marine_commercial: [0,51,52,53,61,62,111,112,113,114,115,116,117,411,4211,4212,4213,4221,4222,
+                        4223,4231,4232,4233],
+    vegetationskant:   [3,51,52,53,61,111,112,113,114,115,116,117,118,121,122,123,124,125,126,127,
+                        128,200,211,213,214,221,222,223,224,225,226,227,411,4211,4212,4213,4221,
+                        4222,4223,4231,4232,4233]
+};
+Object.keys(NMD_2023_TAB_CLASSES).forEach(function(tab) {
+    LEGENDS[tab + '_nmd_2023'] = NMD_2023_TAB_CLASSES[tab].map(function(code) {
+        return NMD_2023_CLASSES[code];
+    });
+});
+
 // ── Glossary (acronym tooltip, decorated on first occurrence per tab) ──
 // Added 2026-05-11 as part of the showcase-copy rewrite. Same dict serves
 // every tab — acronyms mean the same thing across the dashboard. The JS
@@ -520,7 +583,7 @@ var TAB_CONFIG = {
         summary: [
             {title:'Båtdetektering',value:'130 båtar',detail:'5 datum (4 skippade)'},
             {title:'Bästa datum',value:'50 båtar',detail:'2025-07-17'},
-            {title:'NMD Marktäcke',value:'64.2% Vatten',detail:'6 klasser'},
+            {title:'NMD 2023 Marktäcke',value:'64.2% Vatten',detail:'6 klassgrupper · 44 klasser'},
             {title:'Molnanalys (COT)',value:'99.7% klart',detail:'COT medel: 0.0019'},
             {title:'Analysområde',value:'18.6 km²',detail:'Bohuslän kustzon'}
         ],
@@ -529,7 +592,7 @@ var TAB_CONFIG = {
             hint: 'Klicka i panelraden ovan för att hoppa till en specifik analys. Dra opacitetsreglaget i panelens topp för att fade:a överlägget mot satellitbilden eller sjökortet.',
             methods: [
                 { heading: 'Datakällor',
-                  body: '<p>Sentinel-2 L2A-data från 2025-07-10 över ett 18,6 km² stort havsområde. NMD-marktäckedata används som landmask för att filtrera bort detektioner på land.</p>' },
+                  body: '<p>Sentinel-2 L2A-data från 2025-07-10 över ett 18,6 km² stort havsområde. NMD 2023 visar marktäcket med Naturvårdsverkets egna klasser och färger: 64,2% av området är vatten. Detektioner på land tas bort med Sentinel-2:s scenklassning (SCL): en båt behålls bara om mitten av dess ruta ligger på vatten (SCL-klass 6). NMD används inte som landmask.</p>' },
                 { heading: 'Båtdetektering',
                   body: '<p>YOLO11s — en CNN-baserad objektdetektor — körs på RGB-utsnittet och föreslår bounding-boxar för varje sannolik båt. Överlappande detektioner filtreras bort med NMS, och pixlar utanför vattenmasken förkastas.</p>' },
                 { heading: 'Heatmap över säsongen',
@@ -543,7 +606,7 @@ var TAB_CONFIG = {
                 bgToggle:[{label:'RGB',key:'rgb',active:true},{label:'Sjökort',key:'sjokort'}]},
             {id:'m-vessel-heatmap',key:'vessel-heatmap',title:'Båtaktivitet (heatmap)',   legend:'heatmap',
                 bgToggle:[{label:'RGB',key:'rgb',active:true},{label:'Sjökort',key:'sjokort'}]},
-            {id:'m-nmd',           key:'nmd',           title:'NMD Marktäcke',            legend:'nmd',
+            {id:'m-nmd',           key:'nmd',           title:'NMD 2023 Marktäcke',       legend:'marine_leisure_nmd_2023',
                 bgToggle:[{label:'RGB',key:'rgb',active:true},{label:'Sjökort',key:'sjokort'}]},
             {id:'m-ndvi',          key:'ndvi',          title:'NDVI (Vegetationsindex)',   legend:'ndvi',
                 bgToggle:[{label:'RGB',key:'rgb',active:true},{label:'Sjökort',key:'sjokort'}]},
@@ -556,7 +619,7 @@ var TAB_CONFIG = {
             'm-rgb':            'showcase/marine/rgb.png',
             'm-vessels':        'showcase/marine/vessels_clean.png',
             'm-vessel-heatmap': 'showcase/marine/vessel_heatmap_clean.png',
-            'm-nmd':            'showcase/marine/nmd_overlay.png',
+            'm-nmd':            'showcase/marine/nmd_2023.png',
             'm-ndvi':           'showcase/marine/ndvi_clean.png',
             'm-ndwi':           'showcase/marine/ndwi_clean.png',
             'm-cot':            'showcase/marine/cot_clean.png',
@@ -572,7 +635,7 @@ var TAB_CONFIG = {
             {title:'YOLO-detektering',value:'54 båtar',detail:'Primärdatum 2025-07-19'},
             {title:'AI2-detektering',value:'20 båtar',detail:'Swin V2 B + attribut'},
             {title:'Analysområde',value:'~50 km²',detail:'Helsingborg–Helsingör'},
-            {title:'NMD Marktäcke',value:'28% Hav',detail:'65% utanför NMD (DK)'},
+            {title:'NMD 2023 Marktäcke',value:'27.8% Hav',detail:'65.3% utanför NMD 2023 (dansk sida)'},
             {title:'Molnanalys (COT)',value:'94.7% klart',detail:'COT medel: 0.009'}
         ],
         intro: 'Analysområdet visar Öresunds smalaste punkt mellan Helsingborg och Helsingör — ett av världens mest trafikerade sund med intensiv kommersiell sjöfart. Här passerar dagligen lastfartyg, tankers, containerfartyg och HH Ferries passagerarfärjor över den 4 km breda sundet. Sentinel-2-data har analyserats med två kompletterande AI-modeller för fartygsdetektering: YOLO11s (snabb objektdetektering, 54 detektioner) och Allen AI:s rslearn-modell (Swin V2 B + Faster R-CNN med attributprediktion för fartygstyp, hastighet och kurs, 20 detektioner).',
@@ -587,7 +650,7 @@ var TAB_CONFIG = {
                 bgToggle:[{label:'RGB',key:'rgb',active:true},{label:'Sjökort',key:'sjokort'}]},
             {id:'mc-ai2-heatmap',    key:'ai2_heatmap',    title:'Fartygsaktivitet — AI2 (heatmap)',   legend:'heatmap',
                 bgToggle:[{label:'RGB',key:'rgb',active:true},{label:'Sjökort',key:'sjokort'}]},
-            {id:'mc-nmd',            key:'nmd',            title:'NMD Marktäcke',                      legend:'nmd',
+            {id:'mc-nmd',            key:'nmd',            title:'NMD 2023 Marktäcke',                 legend:'marine_commercial_nmd_2023',
                 bgToggle:[{label:'RGB',key:'rgb',active:true},{label:'Sjökort',key:'sjokort'}]},
             {id:'mc-ndvi',           key:'ndvi',           title:'NDVI (Vegetationsindex)',             legend:'ndvi',
                 bgToggle:[{label:'RGB',key:'rgb',active:true},{label:'Sjökort',key:'sjokort'}]},
@@ -602,7 +665,7 @@ var TAB_CONFIG = {
             'mc-ai2-vessels':    'showcase/marine_commercial/ai2_vessels_clean.png',
             'mc-vessel-heatmap': 'showcase/marine_commercial/vessel_heatmap_clean.png',
             'mc-ai2-heatmap':    'showcase/marine_commercial/ai2_vessel_heatmap_clean.png',
-            'mc-nmd':            'showcase/marine_commercial/nmd_overlay.png',
+            'mc-nmd':            'showcase/marine_commercial/nmd_2023.png',
             'mc-ndvi':           'showcase/marine_commercial/ndvi_clean.png',
             'mc-ndwi':           'showcase/marine_commercial/ndwi_clean.png',
             'mc-cot':            'showcase/marine_commercial/cot_clean.png',
@@ -699,14 +762,14 @@ var TAB_CONFIG = {
             {title:'Ingen aktivitet',value:'8 block',detail:'19 molnfria datum'},
             {title:'LPIS Betesblock',value:'80 block',detail:'124 ha total areal'},
             {title:'NDVI i betesmark',value:'0.81',detail:'± 0.06 standardavvikelse'},
-            {title:'NMD inom betesblock',value:'7% Våtmark',detail:'2 markklasser'}
+            {title:'NMD 2023 inom betesblock',value:'63.9% Öppen fastmark',detail:'Skogsmark 27.3% · Öppen våtmark 7.4%'}
         ],
         copy: {
             lede: 'Bilden visar jordbrukslandskapet nordost om Lund i Skåne den 14 juni 2025 — åkermark, beteshagar och skogsdungar i blandning. Vi har överlagt LPIS-betesblocken från Jordbruksverket på Sentinel-2-bilden och låtit en AI-modell bedöma om varje block är aktivt betat eller ej, baserat på vegetations- och fuktindex över säsongen.',
             hint: 'Klicka i panelraden ovan för att hoppa till en specifik analys. Klicka på ett LPIS-block i kartan för att se klassificering och konfidens.',
             methods: [
                 { heading: 'Datakällor',
-                  body: '<p>LPIS-polygoner (80 betesblock, totalt 124 ha) från Jordbruksverkets blockdatabas. Sentinel-2 L2A från 2025-06-14, kompletterat med 19 molnfria datum för säsongsanalysen. NMD-marktäcke som referens för markklasser inom blocken.</p>' },
+                  body: '<p>LPIS-polygoner (80 betesblock, totalt 124 ha) från Jordbruksverkets blockdatabas. Sentinel-2 L2A från 2025-06-14, kompletterat med 19 molnfria datum för säsongsanalysen. NMD 2023 med Naturvårdsverkets egna klasser som referens för marktäcket inom blocken.</p>' },
                 { heading: 'Vegetations- och vattenindex',
                   body: '<p>NDVI, EVI och NDWI beräknas per pixel inom varje betesblock och aggregeras till blockmedel. Hög NDVI över hela säsongen utan slåttertopp = tecken på aktivt bete. Låg NDVI över sommaren = potentiellt övergivet block.</p>' },
                 { heading: 'AI-klassificering',
@@ -717,9 +780,9 @@ var TAB_CONFIG = {
         },
         panels: [
             {id:'g-rgb',  key:'rgb',  title:'Sentinel-2<br>RGB',           legend:null},
-            {id:'g-nmd',  key:'nmd',  title:'NMD<br>Marktäcke',            legend:'nmd_grazing'},
+            {id:'g-nmd',  key:'nmd',  title:'NMD 2023<br>Marktäcke',       legend:'grazing_nmd_2023'},
             {id:'g-lpis', key:'lpis', title:'LPIS<br>Betesblock',          legend:'lpis', vector:true, geojsonFile:'lpis',
-                bgToggle:[{label:'RGB',key:'rgb',active:true},{label:'NMD',key:'nmd'}]},
+                bgToggle:[{label:'RGB',key:'rgb',active:true},{label:'NMD 2023',key:'nmd'}]},
             {id:'g-ndvi', key:'ndvi', title:'NDVI<br>Vegetationsindex',     legend:'ndvi'},
             {id:'g-evi',  key:'evi',  title:'EVI<br>Vegetationsindex',      legend:'evi_grazing'},
             {id:'g-ndwi', key:'ndwi', title:'NDWI<br>Vattenindex',          legend:'ndwi'},
@@ -727,7 +790,7 @@ var TAB_CONFIG = {
         ],
         images: {
             'g-rgb':  'showcase/grazing/rgb.png',
-            'g-nmd':  'showcase/grazing/nmd_overlay.png',
+            'g-nmd':  'showcase/grazing/nmd_2023.png',
             'g-lpis': 'showcase/grazing/lpis_overlay.png',
             'g-ndvi': 'showcase/grazing/ndvi_clean.png',
             'g-evi':  'showcase/grazing/evi_clean.png',
@@ -797,7 +860,7 @@ var TAB_CONFIG = {
             {id:'ve-ndvi',   key:'ndvi',   title:'NDVI (Vegetationsindex)',                     legend:'ndvi'},
             {id:'ve-seg',    key:'seg',    title:'Vegetationssegmentering (3-klass)',            legend:'vegetation_seg'},
             {id:'ve-change', key:'change', title:'Vegetationskantförändring 2018–2025',          legend:'vegetation_edge_years'},
-            {id:'ve-nmd',    key:'nmd',    title:'NMD Marktäcke',                               legend:'nmd'},
+            {id:'ve-nmd',    key:'nmd',    title:'NMD 2023 Marktäcke',                          legend:'vegetationskant_nmd_2023'},
             {id:'ve-stability', key:'stability', title:'Spektral stabilitet (medel 2018–2025)',  legend:'change_gradient'},
             {id:'ve-maxchange', key:'maxchange', title:'Max spektral förändring (2018–2025)',    legend:'change_gradient'},
             {id:'ve-ndwi',   key:'ndwi',   title:'NDWI (Vattenindex)',                          legend:'ndwi'},
@@ -808,7 +871,7 @@ var TAB_CONFIG = {
             've-ndvi':   'showcase/vegetationskant/ndvi_clean.png',
             've-seg':    'showcase/vegetationskant/vegetation_seg.png',
             've-change': 'showcase/vegetationskant/vegetation_edge_change.png',
-            've-nmd':    'showcase/vegetationskant/nmd_overlay.png',
+            've-nmd':    'showcase/vegetationskant/nmd_2023.png',
             've-stability': 'showcase/vegetationskant/spectral_stability.png',
             've-maxchange': 'showcase/vegetationskant/spectral_max_change.png',
             've-ndwi':   'showcase/vegetationskant/ndwi_clean.png',

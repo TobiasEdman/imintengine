@@ -826,6 +826,49 @@
         return new Chart(canvas, configFactory());
     }
 
+    // NMD class names are long ("Exploaterad mark, ej byggnad eller
+    // väg/järnväg"); a bar chart with one bar per class must still name
+    // every bar. Break a name into lines of at most 26 characters.
+    function wrapLabel(label) {
+        var lines = [''];
+        String(label).split(' ').forEach(function(word) {
+            var last = lines[lines.length - 1];
+            if (last && (last + ' ' + word).length > 26) lines.push(word);
+            else lines[lines.length - 1] = last ? last + ' ' + word : word;
+        });
+        return lines;
+    }
+
+    // Options for a horizontal bar chart with one bar per class: every
+    // class named (no skipped ticks), wrapped, and a row of height for each.
+    // The canvas gets a box of that height, whatever the card's width (the
+    // container Chart.js asks for when the aspect ratio is not kept); the
+    // 360 px cap of .chart-card canvas does not apply to it.
+    function classBarOptions(options, canvasId, labels) {
+        var canvas = document.getElementById(canvasId);
+        var lines = labels.reduce(function(n, label) { return Math.max(n, wrapLabel(label).length); }, 1);
+        var box = canvas.parentNode;
+        if (!box.classList.contains('class-bars')) {
+            box = document.createElement('div');
+            box.className = 'class-bars';
+            box.style.position = 'relative';
+            canvas.parentNode.insertBefore(box, canvas);
+            box.appendChild(canvas);
+        }
+        box.style.height = (60 + labels.length * (6 + 12 * lines)) + 'px';
+        canvas.style.maxHeight = 'none';
+        return Object.assign({}, options, {
+            maintainAspectRatio: false,
+            scales: Object.assign({}, options.scales, {
+                y: Object.assign({}, options.scales.y, {
+                    ticks: {autoSkip: false, font: {size: 11}, callback: function(value) {
+                        return wrapLabel(this.getLabelForValue(value));
+                    }}
+                })
+            })
+        });
+    }
+
     var chartsState = { built: {} };  // canvasId → true once successfully built
 
     function initCharts() {
@@ -879,7 +922,7 @@
                         borderWidth: 1
                     }]
                 },
-                options: chartOpts
+                options: classBarOptions(chartOpts, 'chart-change', CHART_DATA.change.labels)
             }; });
             if (c) built['chart-change'] = true;
         }
@@ -906,7 +949,7 @@
                         borderWidth: 1
                     }]
                 },
-                options: {
+                options: classBarOptions({
                     indexAxis: 'y', responsive: true,
                     plugins: {legend:{display:false}},
                     scales: {
@@ -914,7 +957,7 @@
                             grid:{color:'rgba(255,255,255,0.04)'}},
                         y: {grid:{display:false}}
                     }
-                }
+                }, 'chart-dnbr', CHART_DATA.change.labels)
             }; });
             if (d) built['chart-dnbr'] = true;
         }
@@ -1049,12 +1092,12 @@
                             borderWidth: 1
                         }]
                     },
-                    options: Object.assign({}, gBarOpts, {
+                    options: classBarOptions(Object.assign({}, gBarOpts, {
                         scales: Object.assign({}, gBarOpts.scales, {
                             x: {beginAtZero:true, max:100, title:{display:true, text:'Andel (%)'},
                                 grid:{color:'rgba(255,255,255,0.04)'}}
                         })
-                    })
+                    }), 'chart-grazing-nmd', g.nmd_within_lpis.labels)
                 }; });
                 if (gnmd) built['chart-grazing-nmd'] = true;
             }
@@ -1071,7 +1114,7 @@
                         backgroundColor: CHART_DATA.l2.colors, borderWidth: 1
                     }]
                 },
-                options: chartOpts
+                options: classBarOptions(chartOpts, 'chart-l2', CHART_DATA.l2.labels)
             }; });
             if (l2) built['chart-l2'] = true;
         }

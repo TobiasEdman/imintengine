@@ -177,16 +177,54 @@
   },
   "grazing": {
     "classification": {
-      "labels": ["Aktiv betesmark", "Ingen aktivitet", "Analysfel"],
-      "counts": [68, 8, 4],
-      "areas": [98.8, 17.1, 46.4],
-      "colors": ["rgba(34,139,34,0.85)", "rgba(255,165,0,0.85)", "rgba(128,128,128,0.85)"],
-      "borders": ["#228B22", "#FFA500", "#808080"]
+      "labels": [
+        "Aktiv betesmark",
+        "Ingen aktivitet",
+        "Analysfel"
+      ],
+      "counts": [
+        68,
+        8,
+        4
+      ],
+      "areas": [
+        98.8,
+        17.1,
+        46.4
+      ],
+      "colors": [
+        "rgba(34,139,34,0.85)",
+        "rgba(255,165,0,0.85)",
+        "rgba(128,128,128,0.85)"
+      ],
+      "borders": [
+        "#228B22",
+        "#FFA500",
+        "#808080"
+      ]
     },
     "confidence": {
-      "labels": ["0.50–0.60", "0.60–0.70", "0.70–0.80", "0.80–0.90", "0.90–1.00"],
-      "counts": [14, 21, 16, 12, 13],
-      "areas": [11.0, 22.0, 33.0, 14.7, 35.1],
+      "labels": [
+        "0.50–0.60",
+        "0.60–0.70",
+        "0.70–0.80",
+        "0.80–0.90",
+        "0.90–1.00"
+      ],
+      "counts": [
+        14,
+        21,
+        16,
+        12,
+        13
+      ],
+      "areas": [
+        11.0,
+        22.0,
+        33.0,
+        14.7,
+        35.1
+      ],
       "colors": [
         "rgba(255,99,71,0.85)",
         "rgba(255,165,0,0.85)",
@@ -196,27 +234,105 @@
       ]
     },
     "nmd_within_lpis": {
-      "labels": ["Gräsmark / Öppen mark", "Våtmark", "Åkermark"],
-      "fractions": [92.4, 6.6, 1.0],
-      "colors": [
-        "rgba(34,139,34,0.85)",
-        "rgba(139,90,43,0.85)",
-        "rgba(255,215,0,0.85)"
+      "labels": [
+        "Frisk-fuktig gräsdominerad mark",
+        "Frisk gräsdominerad mark",
+        "Triviallövskog på fastmark",
+        "Torr gräsdominerad mark",
+        "Ädellövskog på fastmark",
+        "Triviallövskog med ädellövinslag på fastmark",
+        "Frisk risdominerad mark",
+        "Lövblandad barrskog på fastmark",
+        "Öppen våtmark (underindelning saknas)",
+        "Frisk-fuktig risdominerad mark",
+        "Fastmattemyr, frodig",
+        "Torr risdominerad mark",
+        "Exploaterad mark, väg/järnväg",
+        "Triviallövskog på våtmark",
+        "Övriga 22 klasser (under 1% var)"
       ],
-      "borders": ["#228B22", "#8B5A2B", "#FFD700"]
+      "fractions": [
+        25.2,
+        21.1,
+        10.6,
+        7.4,
+        6.3,
+        5.1,
+        3.8,
+        3.1,
+        2.9,
+        2.8,
+        2.2,
+        1.4,
+        1.3,
+        1.1,
+        5.7
+      ],
+      "colors": [
+        "rgba(255,190,126,0.85)",
+        "rgba(255,210,126,0.85)",
+        "rgba(75,230,0,0.85)",
+        "rgba(255,235,174,0.85)",
+        "rgba(170,255,0,0.85)",
+        "rgba(150,230,0,0.85)",
+        "rgba(205,170,102,0.85)",
+        "rgba(56,168,0,0.85)",
+        "rgba(194,156,213,0.85)",
+        "rgba(136,111,68,0.85)",
+        "rgba(213,157,187,0.85)",
+        "rgba(214,194,158,0.85)",
+        "rgba(22,22,22,0.85)",
+        "rgba(136,205,155,0.85)",
+        "rgba(107,114,128,0.85)"
+      ],
+      "borders": [
+        "#ffbe7e",
+        "#ffd27e",
+        "#4be600",
+        "#ffebae",
+        "#aaff00",
+        "#96e600",
+        "#cdaa66",
+        "#38a800",
+        "#c29cd5",
+        "#886f44",
+        "#d59dbb",
+        "#d6c29e",
+        "#161616",
+        "#88cd9b",
+        "#6b7280"
+      ]
     },
     "size_distribution": {
-      "labels": ["< 0.5 ha", "0.5–1 ha", "1–3 ha", "3–5 ha", "5–10 ha"],
+      "labels": [
+        "< 0.5 ha",
+        "0.5–1 ha",
+        "1–3 ha",
+        "3–5 ha",
+        "5–10 ha"
+      ],
       "classes": [
         {
           "label": "Aktiv betesmark",
-          "data": [23, 17, 18, 7, 3],
+          "data": [
+            23,
+            17,
+            18,
+            7,
+            3
+          ],
           "color": "rgba(34,139,34,0.85)",
           "border": "#228B22"
         },
         {
           "label": "Ingen aktivitet",
-          "data": [2, 2, 2, 1, 1],
+          "data": [
+            2,
+            2,
+            2,
+            1,
+            1
+          ],
           "color": "rgba(255,165,0,0.85)",
           "border": "#FFA500"
         }
@@ -272,5 +388,17 @@
       "rgba(200,173,127,0.85)",
       "rgba(74,127,74,0.85)"
     ]
+  },
+  "_meta": {
+    "grazing_nmd_2023": {
+      "keys": [
+        "grazing.nmd_within_lpis"
+      ],
+      "produced_by": "scripts/showcase_nmd_tabs.py",
+      "produced_at": "2026-11-29T20:20:32.008071+00:00",
+      "git_sha": "4de130d62605693847af46fafc479ba68b253a7f",
+      "git_dirty": false,
+      "source": "showcase/grazing/MANIFEST.json (lpis_blocks.chart)"
+    }
   }
 }

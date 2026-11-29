@@ -1,0 +1,385 @@
+{
+  "description": "NMD 2023 layer of the marine_leisure tab on the tab's grid, drawn from the national raster. Written by scripts/showcase_nmd_tabs.py; the tab's other files predate it.",
+  "produced_at": "2026-11-29T20:20:32.008071+00:00",
+  "produced_by": "scripts/showcase_nmd_tabs.py",
+  "git_sha": "4de130d62605693847af46fafc479ba68b253a7f",
+  "git_dirty": false,
+  "tab": "marine_leisure",
+  "grid": {
+    "crs": "EPSG:3006",
+    "bounds_3006": [
+      281080,
+      6482260,
+      284320,
+      6487990
+    ],
+    "shape": [
+      573,
+      324
+    ],
+    "transform": [
+      10.0,
+      0.0,
+      281080.0,
+      0.0,
+      -10.0,
+      6487990.0
+    ]
+  },
+  "nmd_2023": {
+    "file": "nmd_2023.png",
+    "product": "NMD 2023 basskikt v2.1",
+    "raster": {
+      "file": "NMD2023bas_v2_1.tif",
+      "sha256": "a1bc4a66557e2f01b5f6993eddacc585ed8617bb3acfbe430a5d01391391b0fe",
+      "size": 10852673468
+    },
+    "window": {
+      "dtype": "uint16",
+      "sha256": "bac784480b087a4e923cc5f37b57d9854309765fbb40f5f8a90eb27249d7b05b"
+    },
+    "qml_sha256": "0154ee34d2ccc150246ea4901adaac3765b9cf02b1ea5c2d35ff07fc800a4322",
+    "drawing": "level 2 of imint.analyzers.nmd.NMD2023_LEGEND, imint.exporters.export.save_nmd_overlay(palette='nmd2023_l2')",
+    "pixels": 185652,
+    "codes": {
+      "3": 583,
+      "51": 2067,
+      "52": 1951,
+      "53": 3889,
+      "61": 247,
+      "62": 119041,
+      "111": 2701,
+      "112": 176,
+      "113": 459,
+      "114": 2159,
+      "115": 1562,
+      "116": 2176,
+      "117": 1158,
+      "118": 133,
+      "121": 55,
+      "122": 7,
+      "123": 9,
+      "124": 30,
+      "125": 211,
+      "200": 258,
+      "211": 22,
+      "212": 62,
+      "213": 83,
+      "214": 37,
+      "215": 41,
+      "216": 1,
+      "217": 9,
+      "221": 108,
+      "222": 5,
+      "223": 167,
+      "224": 4,
+      "225": 113,
+      "226": 3,
+      "227": 21,
+      "411": 26858,
+      "4211": 1618,
+      "4212": 2887,
+      "4213": 938,
+      "4221": 2357,
+      "4222": 5289,
+      "4223": 2632,
+      "4231": 412,
+      "4232": 1518,
+      "4233": 1595
+    },
+    "level1": {
+      "forest": {
+        "pixels": 10836,
+        "fraction": 0.0584
+      },
+      "wetland": {
+        "pixels": 934,
+        "fraction": 0.005
+      },
+      "cropland": {
+        "pixels": 583,
+        "fraction": 0.0031
+      },
+      "open_land": {
+        "pixels": 46104,
+        "fraction": 0.2483
+      },
+      "developed": {
+        "pixels": 7907,
+        "fraction": 0.0426
+      },
+      "water": {
+        "pixels": 119288,
+        "fraction": 0.6425
+      }
+    },
+    "legend": [
+      {
+        "key": "3",
+        "color": "#ffffbc",
+        "name": "Åkermark (underindelning saknas)",
+        "pixels": 583
+      },
+      {
+        "key": "51",
+        "color": "#581313",
+        "name": "Exploaterad mark, byggnad",
+        "pixels": 2067
+      },
+      {
+        "key": "52",
+        "color": "#e24549",
+        "name": "Exploaterad mark, ej byggnad eller väg/järnväg",
+        "pixels": 1951
+      },
+      {
+        "key": "53",
+        "color": "#161616",
+        "name": "Exploaterad mark, väg/järnväg",
+        "pixels": 3889
+      },
+      {
+        "key": "61",
+        "color": "#6699cc",
+        "name": "Sjö och vattendrag",
+        "pixels": 247
+      },
+      {
+        "key": "62",
+        "color": "#89ccf9",
+        "name": "Hav",
+        "pixels": 119041
+      },
+      {
+        "key": "111",
+        "color": "#6d8b05",
+        "name": "Tallskog på fastmark",
+        "pixels": 2701
+      },
+      {
+        "key": "112",
+        "color": "#2c5f00",
+        "name": "Granskog på fastmark",
+        "pixels": 176
+      },
+      {
+        "key": "113",
+        "color": "#4e6f00",
+        "name": "Barrblandskog på fastmark",
+        "pixels": 459
+      },
+      {
+        "key": "114",
+        "color": "#38a800",
+        "name": "Lövblandad barrskog på fastmark",
+        "pixels": 2159
+      },
+      {
+        "key": "115",
+        "color": "#4be600",
+        "name": "Triviallövskog på fastmark",
+        "pixels": 1562
+      },
+      {
+        "key": "116",
+        "color": "#aaff00",
+        "name": "Ädellövskog på fastmark",
+        "pixels": 2176
+      },
+      {
+        "key": "117",
+        "color": "#96e600",
+        "name": "Triviallövskog med ädellövinslag på fastmark",
+        "pixels": 1158
+      },
+      {
+        "key": "118",
+        "color": "#cdcd66",
+        "name": "Temporärt ej skog på fastmark",
+        "pixels": 133
+      },
+      {
+        "key": "121",
+        "color": "#588b54",
+        "name": "Tallskog på våtmark",
+        "pixels": 55
+      },
+      {
+        "key": "122",
+        "color": "#2f5e50",
+        "name": "Granskog på våtmark",
+        "pixels": 7
+      },
+      {
+        "key": "123",
+        "color": "#22735a",
+        "name": "Barrblandskog våtmark",
+        "pixels": 9
+      },
+      {
+        "key": "124",
+        "color": "#43876f",
+        "name": "Lövblandad barrskog på våtmark",
+        "pixels": 30
+      },
+      {
+        "key": "125",
+        "color": "#88cd9b",
+        "name": "Triviallövskog på våtmark",
+        "pixels": 211
+      },
+      {
+        "key": "200",
+        "color": "#c29cd5",
+        "name": "Öppen våtmark (underindelning saknas)",
+        "pixels": 258
+      },
+      {
+        "key": "211",
+        "color": "#884464",
+        "name": "Buskmyr",
+        "pixels": 22
+      },
+      {
+        "key": "212",
+        "color": "#cd6699",
+        "name": "Ristuvemyr",
+        "pixels": 62
+      },
+      {
+        "key": "213",
+        "color": "#f579b6",
+        "name": "Fastmattemyr, mager",
+        "pixels": 83
+      },
+      {
+        "key": "214",
+        "color": "#d59dbb",
+        "name": "Fastmattemyr, frodig",
+        "pixels": 37
+      },
+      {
+        "key": "215",
+        "color": "#73004b",
+        "name": "Sumpkärr",
+        "pixels": 41
+      },
+      {
+        "key": "216",
+        "color": "#a80084",
+        "name": "Mjukmattemyr",
+        "pixels": 1
+      },
+      {
+        "key": "217",
+        "color": "#e600a9",
+        "name": "Lösbottenmyr",
+        "pixels": 9
+      },
+      {
+        "key": "221",
+        "color": "#6d4286",
+        "name": "Våtmark med buskar",
+        "pixels": 108
+      },
+      {
+        "key": "222",
+        "color": "#a866cc",
+        "name": "Risdominerad våtmark",
+        "pixels": 5
+      },
+      {
+        "key": "223",
+        "color": "#aa66cd",
+        "name": "Gräsdominerad våtmark, mager",
+        "pixels": 167
+      },
+      {
+        "key": "224",
+        "color": "#c979f5",
+        "name": "Gräsdominerad våtmark, frodvuxen",
+        "pixels": 4
+      },
+      {
+        "key": "225",
+        "color": "#c29ed6",
+        "name": "Gräsdominerad våtmark, högvuxen",
+        "pixels": 113
+      },
+      {
+        "key": "226",
+        "color": "#4b0073",
+        "name": "Mossdominerad våtmark",
+        "pixels": 3
+      },
+      {
+        "key": "227",
+        "color": "#8400a8",
+        "name": "Våtmark utan växttäcke",
+        "pixels": 21
+      },
+      {
+        "key": "411",
+        "color": "#e0e0e0",
+        "name": "Öppen mark utan vegetation (ej glaciär eller varaktigt snöfält)",
+        "pixels": 26858
+      },
+      {
+        "key": "4211",
+        "color": "#ccd69e",
+        "name": "Torr buskdominerad mark",
+        "pixels": 1618
+      },
+      {
+        "key": "4212",
+        "color": "#abc8a6",
+        "name": "Frisk buskdominerad mark",
+        "pixels": 2887
+      },
+      {
+        "key": "4213",
+        "color": "#9eb591",
+        "name": "Frisk-fuktig buskdominerad mark",
+        "pixels": 938
+      },
+      {
+        "key": "4221",
+        "color": "#d6c29e",
+        "name": "Torr risdominerad mark",
+        "pixels": 2357
+      },
+      {
+        "key": "4222",
+        "color": "#cdaa66",
+        "name": "Frisk risdominerad mark",
+        "pixels": 5289
+      },
+      {
+        "key": "4223",
+        "color": "#886f44",
+        "name": "Frisk-fuktig risdominerad mark",
+        "pixels": 2632
+      },
+      {
+        "key": "4231",
+        "color": "#ffebae",
+        "name": "Torr gräsdominerad mark",
+        "pixels": 412
+      },
+      {
+        "key": "4232",
+        "color": "#ffd27e",
+        "name": "Frisk gräsdominerad mark",
+        "pixels": 1518
+      },
+      {
+        "key": "4233",
+        "color": "#ffbe7e",
+        "name": "Frisk-fuktig gräsdominerad mark",
+        "pixels": 1595
+      }
+    ],
+    "sha256": "106454246143c56028eb474854471a2258b0d8d4ae5109d4b39dc94960dd6601",
+    "size": 71173
+  }
+}

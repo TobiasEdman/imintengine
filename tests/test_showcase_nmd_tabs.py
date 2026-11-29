@@ -178,3 +178,230 @@ def test_a_tab_image_off_the_grid_is_refused(tmp_path: Path) -> None:
     result = _run(_inputs(tmp_path, rgb_width=31))
     assert result.returncode != 0 and "grazing: rgb.png is 31x20, the grid is 30x20" in result.stderr
     assert not list((tmp_path / "docs/showcase").glob("*/nmd_2023.png"))
+
+
+# ── The published layers (docs/showcase/<tab>/, docs/data/chart-data.json) ────
+
+import re  # noqa: E402
+import shutil  # noqa: E402
+import xml.etree.ElementTree as ET  # noqa: E402
+
+CONFIG = json.loads((REPO / "config/showcase/nmd_tabs.json").read_text())["tabs"]
+SHOWCASE = REPO / "docs/showcase"
+QML = REPO / "docs/verification/lclu-service/NMD2023bas_v2_1.qml"
+QML_SHA256 = "0154ee34d2ccc150246ea4901adaac3765b9cf02b1ea5c2d35ff07fc800a4322"
+OUTSIDE = ("Utanför NMD 2023", "#808080")
+
+
+def _manifest(tab: str) -> dict:
+    return json.loads((SHOWCASE / CONFIG[tab]["folder"] / "MANIFEST.json").read_text())
+
+
+def _official() -> dict[str, tuple[str, str]]:
+    """Code → (name, colour) of Naturvårdsverket's pinned NMD 2023 style, in its order."""
+    assert _sha(QML) == QML_SHA256
+    classes = {}
+    for entry in ET.parse(QML).iter("paletteEntry"):
+        code, *name = entry.attrib["label"].split()  # one label has a double space
+        assert code == entry.attrib["value"]
+        classes[code] = (" ".join(name), entry.attrib["color"].lower())
+    return classes
+
+
+def _shown_colours(path: Path) -> set[str]:
+    rgba = np.asarray(Image.open(path).convert("RGBA")).reshape(-1, 4)
+    return {"#%02x%02x%02x" % tuple(c[:3]) for c in np.unique(rgba[rgba[:, 3] > 0], axis=0)}
+
+
+@pytest.mark.parametrize("tab", sorted(CONFIG))
+def test_published_layer_matches_its_manifest_and_names_every_colour(tab: str) -> None:
+    layer = _manifest(tab)["nmd_2023"]
+    path = SHOWCASE / CONFIG[tab]["folder"] / layer["file"]
+    assert {"sha256": _sha(path), "size": path.stat().st_size} == {k: layer[k] for k in ("sha256", "size")}
+    assert _shown_colours(path) == {entry["color"] for entry in layer["legend"]}
+    assert not (SHOWCASE / CONFIG[tab]["folder"] / "nmd_overlay.png").exists()  # the NMD 2018 overlay is retired
+
+
+@pytest.mark.parametrize("tab", sorted(CONFIG))
+def test_the_legend_is_the_pinned_official_style(tab: str) -> None:
+    official = _official()
+    assert len(official) == 55
+    layer = _manifest(tab)["nmd_2023"]
+    assert layer["qml_sha256"] == QML_SHA256 and layer["product"] == "NMD 2023 basskikt v2.1"
+    names = {**official, "outside": OUTSIDE}
+    assert all(names[e["key"]] == (e["name"], e["color"]) for e in layer["legend"])
+    # Only the classes present, outside coverage first, then the style's order, each with its pixels.
+    present = {("outside" if code == "0" else code): n for code, n in layer["codes"].items()}
+    assert [e["key"] for e in layer["legend"]] == [k for k in ("outside", *official) if k in present]
+    assert {e["key"]: e["pixels"] for e in layer["legend"]} == present
+    assert sum(present.values()) == layer["pixels"]
+
+
+@pytest.mark.parametrize("tab", sorted(CONFIG))
+def test_the_layer_sits_on_the_tab_grid(tab: str) -> None:
+    from imint.fetch import _to_nmd_grid
+
+    spec, manifest = CONFIG[tab], _manifest(tab)
+    west, south, east, north = spec["bounds_3006"]
+    assert manifest["grid"] == {"crs": "EPSG:3006", "bounds_3006": spec["bounds_3006"], "shape": spec["shape"],
+                                "transform": [10.0, 0.0, west, 0.0, -10.0, north]}
+    # The grid is the generator's: _to_nmd_grid of its WGS84 coordinates.
+    grid = _to_nmd_grid(spec["coords_wgs84"])
+    assert [grid[k] for k in ("west", "south", "east", "north")] == spec["bounds_3006"]
+    height, width = spec["shape"]
+    for name in ("rgb.png", "nmd_2023.png"):
+        assert Image.open(SHOWCASE / spec["folder"] / name).size == (width, height), name
+
+
+def test_the_manifests_name_no_nfi_plot_no_input_path_and_no_other_position() -> None:
+    def numbers(value):
+        """Every number but pixel counts and file sizes, which are no positions."""
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key not in ("pixels", "size", "codes"):
+                    yield from numbers(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from numbers(item)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            yield value
+
+    for tab in CONFIG:
+        text = (SHOWCASE / CONFIG[tab]["folder"] / "MANIFEST.json").read_text()
+        assert not re.search(r"holdoutval_|nfi20\d\d_|nfi_validation|\bplot", text, re.I), tab
+        assert "/Users/" not in text and str(Path.home()) not in text, tab
+        manifest = json.loads(text)
+        grid = {*manifest["grid"]["bounds_3006"], *manifest["grid"]["transform"]}
+        positions = {n for n in numbers(manifest) if 200_000 <= n <= 1_000_000 or 6_100_000 <= n <= 7_700_000}
+        assert positions <= grid, (tab, sorted(positions - grid))
+
+
+def _pct(fraction: float) -> str:
+    return f"{100 * fraction:.1f}"
+
+
+def test_the_grazing_chart_is_the_manifest_chart() -> None:
+    sys.path.insert(0, str(REPO))
+    from scripts.showcase_nmd_tabs import chart
+
+    blocks = _manifest("grazing")["lpis_blocks"]
+    data = json.loads((REPO / "docs/data/chart-data.json").read_text())
+    assert data["grazing"]["nmd_within_lpis"] == blocks["chart"] == chart(
+        {int(code): n for code, n in blocks["codes"].items()})
+    assert blocks["blocks"] == 80 and blocks["area_ha"] == 123.7 and blocks["agoslag"] == "Bete"
+    assert sum(blocks["codes"].values()) == blocks["pixels"]
+    assert data["_meta"]["grazing_nmd_2023"]["source"] == "showcase/grazing/MANIFEST.json (lpis_blocks.chart)"
+    official = _official()
+    named = [label for label in blocks["chart"]["labels"] if not label.startswith("Övriga ")]
+    assert all(any(label == name for name, _ in official.values()) for label in named)
+
+
+# ── The tabs (docs/js/tab-data.js, docs/index.html) ─────────────────────────
+
+NODE = shutil.which("node")
+EVAL_TAB_DATA = ("const c = {}; require('vm').runInNewContext(require('fs').readFileSync("
+                 "process.argv[1], 'utf8'), c); process.stdout.write(JSON.stringify("
+                 "{tabs: c.TAB_CONFIG, legends: c.LEGENDS}));")
+PANELS = {"grazing": "g-nmd", "marine_leisure": "m-nmd", "marine_commercial": "mc-nmd", "vegetationskant": "ve-nmd"}
+
+
+@pytest.fixture(scope="module")
+def page() -> dict:
+    """TAB_CONFIG and LEGENDS as the browser builds them."""
+    if NODE is None:
+        pytest.skip("Node.js evaluates docs/js/tab-data.js")
+    done = subprocess.run([NODE, "-e", EVAL_TAB_DATA, str(REPO / "docs/js/tab-data.js")],
+                          capture_output=True, text=True, timeout=60, check=True)
+    return json.loads(done.stdout)
+
+
+@pytest.mark.parametrize("tab", sorted(CONFIG))
+def test_the_tab_shows_the_layer_with_its_manifest_legend(page: dict, tab: str) -> None:
+    config, manifest = page["tabs"][tab], _manifest(tab)
+    panel = next(p for p in config["panels"] if p["id"] == PANELS[tab])
+    assert "NMD 2023" in panel["title"]
+    assert config["images"][PANELS[tab]] == f"showcase/{CONFIG[tab]['folder']}/nmd_2023.png"
+    assert page["legends"][panel["legend"]] == [{"color": e["color"], "label": e["name"]}
+                                                for e in manifest["nmd_2023"]["legend"]]
+    assert [config["imgH"], config["imgW"]] == CONFIG[tab]["shape"]
+
+
+def test_no_tab_uses_a_retired_nmd_2018_legend_or_overlay(page: dict) -> None:
+    assert "nmd" not in page["legends"] and "nmd_grazing" not in page["legends"]
+    text = (REPO / "docs/js/tab-data.js").read_text()
+    assert "nmd_overlay.png" not in text
+
+
+def test_the_class_table_is_the_official_style(page: dict) -> None:
+    """Every NMD 2023 legend on these tabs is drawn from one table: the pinned style plus grey outside."""
+    done = subprocess.run([NODE, "-e", "const c = {}; require('vm').runInNewContext(require('fs').readFileSync("
+                           "process.argv[1], 'utf8'), c); process.stdout.write(JSON.stringify(c.NMD_2023_CLASSES));",
+                           str(REPO / "docs/js/tab-data.js")], capture_output=True, text=True, check=True)
+    table = json.loads(done.stdout)
+    assert {code: (e["label"], e["color"]) for code, e in table.items()} == {"0": OUTSIDE, **_official()}
+
+
+def _cards(page: dict, tab: str) -> dict:
+    return {card["title"]: card for card in page["tabs"][tab]["summary"]}
+
+
+def _section(tab: str) -> str:
+    index = (REPO / "docs/index.html").read_text()
+    return re.search(rf'<div class="sub-tab-content[^"]*" id="tab-{tab}">(.*?)'
+                     r'(?:<div class="sub-tab-content|<div class="footer">)', index, re.S).group(1)
+
+
+def _quoted(text: str) -> set[str]:
+    return set(re.findall(r"(\d+,\d)%", text))
+
+
+def test_the_marine_tabs_quote_their_manifests(page: dict) -> None:
+    leisure = _manifest("marine_leisure")["nmd_2023"]
+    water = _pct(leisure["level1"]["water"]["fraction"])
+    groups = len([k for k in leisure["level1"] if k != "outside"])
+    assert _cards(page, "marine_leisure")["NMD 2023 Marktäcke"] == {
+        "title": "NMD 2023 Marktäcke", "value": f"{water}% Vatten",
+        "detail": f"{groups} klassgrupper · {len(leisure['legend'])} klasser"}
+    commercial = _manifest("marine_commercial")["nmd_2023"]
+    sea = _pct(commercial["codes"]["62"] / commercial["pixels"])
+    outside = _pct(commercial["level1"]["outside"]["fraction"])
+    assert _cards(page, "marine_commercial")["NMD 2023 Marktäcke"] == {
+        "title": "NMD 2023 Marktäcke", "value": f"{sea}% Hav", "detail": f"{outside}% utanför NMD 2023 (dansk sida)"}
+    methods = " ".join(m["body"] for m in page["tabs"]["marine_leisure"]["copy"]["methods"])
+    for text, values in ((_section("marine_leisure") + methods, {water}),
+                         (_section("marine_commercial"), {sea, outside})):
+        expected = {v.replace(".", ",") for v in values}
+        assert _quoted(text) == expected, _quoted(text)
+        # The detectors keep a box whose centre is SCL water; NMD is no land mask.
+        assert "SCL-klass 6" in text
+        assert not re.search(r"NMD-baserad landmask|NMD-landmask|som landmask för", text)
+
+
+def test_the_grazing_tab_quotes_its_manifest(page: dict) -> None:
+    from imint.schema.nmd2023 import NMD2023_LEVEL1
+
+    blocks = _manifest("grazing")["lpis_blocks"]
+    ranked = sorted(((v["fraction"], k) for k, v in blocks["level1"].items()), reverse=True)
+    (top, top_key), *rest = ranked
+    assert _cards(page, "grazing")["NMD 2023 inom betesblock"] == {
+        "title": "NMD 2023 inom betesblock", "value": f"{_pct(top)}% {NMD2023_LEVEL1[top_key][0]}",
+        "detail": " · ".join(f"{NMD2023_LEVEL1[k][0]} {_pct(f)}%" for f, k in rest[:2])}
+    text = _section("grazing")
+    assert _quoted(text) == {_pct(f).replace(".", ",") for f, _ in ranked[:3]}
+    assert "Inom de 80 betesblocken är " + f"{_pct(top).replace('.', ',')}% öppen fastmark, mest gräsdominerad mark" in text
+    grass = sum(blocks["codes"].get(code, 0) for code in ("4231", "4232", "4233"))
+    assert top_key == "open_land" and grass > blocks["level1"]["open_land"]["pixels"] / 2
+
+
+def test_the_page_loads_the_changed_tab_data() -> None:
+    index = (REPO / "docs/index.html").read_text()
+    assert '<script src="js/tab-data.js?v=29"></script>' in index
+
+
+def test_every_nmd_class_chart_names_every_bar() -> None:
+    """The class bar charts skip no tick label (checked in a browser; this pins the wiring)."""
+    app = (REPO / "docs/js/app.js").read_text()
+    assert "autoSkip: false" in app
+    for canvas in ("chart-change", "chart-dnbr", "chart-l2", "chart-grazing-nmd"):
+        assert re.search(rf"classBarOptions\([^;]*'{canvas}'", app, re.S), canvas
+    assert '<script src="js/app.js?v=21"></script>' in (REPO / "docs/index.html").read_text()
