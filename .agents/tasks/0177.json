@@ -1,0 +1,13 @@
+{
+  "id": "0177",
+  "subject": "Fix the nmd_raster_to_lulc num_classes TypeError",
+  "description": "Tobias said 'k\u00f6r' on 2026-11-29 to the side task found on 2026-11-06: executors/seasonal_fetch.py, executors/s2_seasonal_fetch.py and imint/training/prepare_data.py call nmd_raster_to_lulc(..., num_classes=...), which the function in imint/schema/class_schema.py does not accept; s2_seasonal_fetch swallows the TypeError and writes all-zero labels. Root fix, loud failure instead of the swallow, regression test, sweep for the same pattern. Review: per the current review route.",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/nmd-lulc-typeerror",
+  "created_at": "2026-11-29T19:52:20Z",
+  "updated_at": "2026-11-29T19:52:30Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-11-29T19:52:30Z"
+}

@@ -18,7 +18,6 @@ Environment variables are set by ColonyOS from the job spec:
     SEASONAL_WINDOWS             — e.g. "4-5,6-7,8-9,1-2"
     SEASONAL_CLOUD_THRESHOLD     — max cloud fraction, e.g. "0.10"
     TILES_DIR                    — output directory (default: /cfs/tiles)
-    NUM_CLASSES                  — NMD class count (default: 10)
     B02_HAZE_THRESHOLD           — max mean B02 reflectance (default: 0.06)
     DES_TOKEN                    — DES auth token
     DES_USER, DES_PASSWORD       — DES basic auth
@@ -204,7 +203,6 @@ class SeasonalFetchExecutor:
             os.environ.get("SEASONAL_CLOUD_THRESHOLD", "0.10")
         )
         tiles_dir = Path(os.environ.get("TILES_DIR", "/cfs/tiles"))
-        num_classes = int(os.environ.get("NUM_CLASSES", "19"))
         b02_haze_threshold = float(
             os.environ.get("B02_HAZE_THRESHOLD", "0.06")
         )
@@ -289,7 +287,6 @@ class SeasonalFetchExecutor:
                     n_bands=n_bands,
                     tile_path=tile_path,
                     tiles_dir=tiles_dir,
-                    num_classes=num_classes,
                     easting=easting,
                     northing=northing,
                 )
@@ -330,7 +327,6 @@ class SeasonalFetchExecutor:
         n_bands: int,
         tile_path: Path,
         tiles_dir: Path,
-        num_classes: int,
         easting: int,
         northing: int,
     ) -> None:
@@ -512,10 +508,7 @@ class SeasonalFetchExecutor:
             target_shape=ref_shape,
             product=2018,
         )
-        labels = nmd_raster_to_lulc(
-            nmd_result.nmd_raster,
-            num_classes=num_classes,
-        )
+        labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
 
         # Day-of-year calculation
         doy_values = []
