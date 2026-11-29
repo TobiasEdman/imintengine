@@ -1,4 +1,4 @@
-"""The fire tab's NMD 2018 charts in docs/data/chart-data.json (scripts/showcase_fire_nmd_charts.py)."""
+"""The fire tab's change and dNBR images, cards and NMD 2018 charts (scripts/showcase_fire_change.py)."""
 from __future__ import annotations
 
 import hashlib
@@ -15,7 +15,7 @@ pytest.importorskip("yaml")
 from rasterio.transform import Affine  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
-SCRIPT = REPO / "scripts/showcase_fire_nmd_charts.py"
+SCRIPT = REPO / "scripts/showcase_fire_change.py"
 NMD2018_QML_SHA256 = "8faa67351c71a641a7ee2f4e4d868c076e44e1810b9dfeec99241e3769752dfd"
 
 WEST, NORTH, HEIGHT, WIDTH = 521870, 6871140, 24, 30
@@ -26,6 +26,8 @@ BANDS = ["B02", "B03", "B04", "B08", "B11", "B12"]
 AREA = "15.4_61.9_15.5_62.0"  # the baseline's file stem spells out coordinates
 # NMD 2018: tallskog on the west half, temporärt ej skog on the east half, a lake row at the bottom.
 BURNT = (slice(4, 12), slice(18, 28))  # a changed block inside the temporärt ej skog half
+B08, B12 = BANDS.index("B08"), BANDS.index("B12")
+UNBURNED, HIGH = "#d9ef8b", "#d73027"  # dNBR classes of save_dnbr_clean_png
 
 
 def _sha(path: Path) -> str:
@@ -43,7 +45,10 @@ def _inputs(tmp_path: Path, *, window_sha256: str | None = None, extra_code: int
     rng = np.random.default_rng(0)
     current = rng.uniform(0.02, 0.3, (HEIGHT, WIDTH, len(BANDS))).astype(np.float32)
     baseline = current.copy()
-    baseline[BURNT] += 0.3  # before the fire: brighter in every band
+    # Burnt: NIR falls and SWIR2 rises, so dNBR = 0.8 - (-0.56) is high severity. B04, the band
+    # the coregistration matches on, is untouched, so the baseline is not shifted.
+    baseline[(*BURNT, B08)], baseline[(*BURNT, B12)] = 0.45, 0.05
+    current[(*BURNT, B08)], current[(*BURNT, B12)] = 0.1, 0.35
     run = tmp_path / "run"
     (run / "bands").mkdir(parents=True)
     for i, band in enumerate(BANDS):
@@ -81,7 +86,7 @@ def _inputs(tmp_path: Path, *, window_sha256: str | None = None, extra_code: int
                    "sha256": window_sha256 or hashlib.sha256(np.ascontiguousarray(codes).tobytes()).hexdigest()},
         "qml_sha256": NMD2018_QML_SHA256}}))
     (docs / "data/chart-data.json").write_text(json.dumps({
-        "change": {"labels": ["Tallskog"]}, "prithvi": {"labels": ["kept"]},
+        "change": {"labels": ["Tallskog"]}, "other": {"labels": ["kept"]},
         "grazing": {"nmd_within_lpis": {"labels": ["kept"]}}, "l2": {"labels": ["Tallskog"]}}))
     aoi = tmp_path / "aoi.json"
     aoi.write_text(json.dumps({"aoi": AOI}))
@@ -117,13 +122,43 @@ def test_the_charts_cross_reference_change_with_the_own_nmd_2018_classes(tmp_pat
     assert data["l2"]["fractions"] == [round(100 * (HEIGHT - 2) * 15 / (HEIGHT * WIDTH), 2)] * 2 + [
         round(100 * 2 * WIDTH / (HEIGHT * WIDTH), 2)]
     # The other charts are kept; the run records the counts the charts come from.
-    assert data["prithvi"] == {"labels": ["kept"]} and data["grazing"] == {"nmd_within_lpis": {"labels": ["kept"]}}
+    assert data["other"] == {"labels": ["kept"]} and data["grazing"] == {"nmd_within_lpis": {"labels": ["kept"]}}
     meta = data["_meta"]["fire_nmd_2018"]
     assert meta["keys"] == ["change", "l2"]
     assert [(c["code"], c["pixels"], c["changed_pixels"]) for c in meta["classes"]] == [
         (61, 2 * WIDTH, 0), (111, (HEIGHT - 2) * 15, 0), (118, temporary, changed)]
     assert meta["change_detection"]["settings"] == {"min_region_pixels": 5, "threshold": 0.15}
     assert set(meta["change_detection"]["baseline"]) == {"_bands.npy", "_scl.npy", "_geo.json"}
+
+
+def test_one_run_draws_the_images_and_gives_the_cards_and_charts(tmp_path: Path) -> None:
+    from PIL import Image
+
+    result = _run(_inputs(tmp_path))
+    assert result.returncode == 0, result.stderr
+    fire = tmp_path / "docs/showcase/fire"
+    manifest = json.loads((fire / "MANIFEST.json").read_text())
+    assert "nmd_2018" in manifest  # showcase_fire_years.py's records are kept
+    record = manifest["change_detection"]
+    assert str(tmp_path) not in json.dumps(record) and AREA not in json.dumps(record)
+    meta = json.loads((tmp_path / "docs/data/chart-data.json").read_text())["_meta"]["fire_nmd_2018"]
+    assert record["run"] == meta["change_detection"]
+    assert {k: record[k] for k in ("produced_by", "produced_at", "git_sha")} == {
+        k: meta[k] for k in ("produced_by", "produced_at", "git_sha")}
+    burnt = (BURNT[0].stop - BURNT[0].start) * (BURNT[1].stop - BURNT[1].start)
+    assert record["cards"] == {
+        "valid_pixels": HEIGHT * WIDTH, "changed_pixels": burnt - 4, "change_fraction": round((burnt - 4) / 720, 4),
+        "n_regions": 1, "high_severity_min_dnbr": 0.66, "high_severity_pixels": burnt,
+        "high_severity_fraction": round(burnt / 720, 4), "pixel_area_m2": 100.0,
+        "high_severity_km2": round(burnt * 100 / 1e6, 2)}
+    for name, entry in record["files"].items():
+        path = fire / name
+        assert {"sha256": _sha(path), "size": path.stat().st_size} == {k: entry[k] for k in ("sha256", "size")}
+        assert Image.open(path).size == (WIDTH, HEIGHT)
+    dnbr = np.asarray(Image.open(fire / "dnbr_clean.png").convert("RGB"))
+    assert record["files"]["dnbr_clean.png"]["colours"] == [HIGH, UNBURNED]
+    assert "#%02x%02x%02x" % tuple(dnbr[BURNT[0].start, BURNT[1].start]) == HIGH
+    assert "#%02x%02x%02x" % tuple(dnbr[0, 0]) == UNBURNED
 
 
 def test_a_window_other_than_the_fire_panels_is_refused_before_writing(tmp_path: Path) -> None:
@@ -157,10 +192,10 @@ def _published() -> tuple[dict, dict]:
 
 def test_the_charts_are_built_from_the_recorded_counts() -> None:
     sys.path.insert(0, str(REPO))
-    from scripts.showcase_fire_nmd_charts import charts
+    from scripts.showcase_fire_change import charts
 
     data, meta = _published()
-    assert meta["keys"] == ["change", "l2"] and meta["produced_by"] == "scripts/showcase_fire_nmd_charts.py"
+    assert meta["keys"] == ["change", "l2"]
     built = charts(meta["classes"], meta["nmd_2018"]["pixels"])
     assert {key: data[key] for key in meta["keys"]} == built
     assert sum(c["pixels"] for c in meta["classes"]) == meta["nmd_2018"]["pixels"] == 559 * 267
