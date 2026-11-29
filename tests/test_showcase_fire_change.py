@@ -246,3 +246,94 @@ def test_the_fire_tab_titles_its_charts_as_nmd_2018() -> None:
     assert all("NMD 2018" in title for title in titles), titles
     assert "chartSectionTitle: 'Korsreferens mot NMD 2018 — marktäcket före branden'" in (
         REPO / "docs/js/tab-data.js").read_text()
+
+
+# ── The published change images and cards (docs/showcase/fire/, docs/js/tab-data.js) ──
+
+SHOWCASE = REPO / "docs/showcase/fire"
+
+
+def _change_record() -> dict:
+    return json.loads(FIRE_MANIFEST.read_text())["change_detection"]
+
+
+def test_the_images_cards_and_charts_come_from_one_run() -> None:
+    record, (_, meta) = _change_record(), _published()
+    assert record["produced_by"] == meta["produced_by"] == "scripts/showcase_fire_change.py"
+    assert {k: record[k] for k in ("produced_at", "git_sha", "git_dirty")} == {
+        k: meta[k] for k in ("produced_at", "git_sha", "git_dirty")}
+    assert record["run"] == meta["change_detection"]
+    run, cards = record["run"], record["cards"]
+    assert (cards["change_fraction"], cards["n_regions"]) == (run["change_fraction"], run["n_regions"])
+    assert cards["high_severity_fraction"] == run["dnbr_severity"]["high_severity"]
+    assert cards["changed_pixels"] == sum(c["changed_pixels"] for c in meta["classes"])
+    assert cards["valid_pixels"] == run["valid_pixels"] == meta["nmd_2018"]["pixels"]
+    assert run["cloud_masked_pixels"] == 0
+
+
+def test_the_images_match_the_manifest_and_sit_on_the_aoi_grid() -> None:
+    from PIL import Image
+
+    record = _change_record()
+    height, width = json.loads(FIRE_MANIFEST.read_text())["aoi"]["shape"]
+    assert sorted(record["files"]) == ["change_gradient.png", "dnbr_clean.png"]
+    for name, entry in record["files"].items():
+        path = SHOWCASE / name
+        assert {"sha256": _sha(path), "size": path.stat().st_size} == {k: entry[k] for k in ("sha256", "size")}
+        assert Image.open(path).size == (width, height) and Image.open(path).mode == "RGB", name
+
+
+def _colours(path: Path) -> set[str]:
+    from PIL import Image
+
+    rgb = np.asarray(Image.open(path).convert("RGB")).reshape(-1, 3)
+    return {"#%02x%02x%02x" % tuple(c) for c in np.unique(rgb, axis=0)}
+
+
+def test_the_images_keep_the_engines_palettes() -> None:
+    """dnbr_clean.png in the USGS classes the tab's legend names; change_gradient.png in hot_r."""
+    import matplotlib
+
+    record = _change_record()
+    tab_data = (REPO / "docs/js/tab-data.js").read_text()
+    legend = re.search(r"    dnbr: \[(.*?)\]", tab_data, re.S).group(1)
+    usgs = {c.lower() for c in re.findall(r"color:'(#[0-9A-Fa-f]{6})'", legend)}
+    assert len(usgs) == 7
+    shown = _colours(SHOWCASE / "dnbr_clean.png")
+    assert shown <= usgs and sorted(shown) == record["files"]["dnbr_clean.png"]["colours"]
+    from PIL import Image
+
+    rgb = np.asarray(Image.open(SHOWCASE / "dnbr_clean.png").convert("RGB"))
+    high = int((rgb == [0xD7, 0x30, 0x27]).all(axis=-1).sum())
+    assert high == record["cards"]["high_severity_pixels"]
+    hot_r = (matplotlib.colormaps["hot_r"](np.linspace(0, 1, 256))[:, :3] * 255).astype(np.uint8)
+    assert _colours(SHOWCASE / "change_gradient.png") <= {"#%02x%02x%02x" % tuple(c) for c in hot_r}
+
+
+def test_the_record_names_no_input_path_and_no_coordinate() -> None:
+    record = {k: v for k, v in _change_record().items() if k != "produced_at"}
+    text = json.dumps(record, ensure_ascii=False)
+    assert "/Users/" not in text and str(Path.home()) not in text and "/tmp" not in text
+    assert not re.search(r"°|\b\d{2}\.\d{3,}\b|holdoutval_|nfi20\d\d_|\bplot", text, re.I)
+
+
+def test_the_fire_cards_quote_the_run() -> None:
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js evaluates docs/js/tab-data.js")
+    script = ("const c = {}; require('vm').runInNewContext(require('fs').readFileSync(process.argv[1], "
+              "'utf8'), c); process.stdout.write(JSON.stringify(c.TAB_CONFIG.fire.summary));")
+    done = subprocess.run([node, "-e", script, str(REPO / "docs/js/tab-data.js")],
+                          capture_output=True, text=True, check=True)
+    cards = {card["title"]: card for card in json.loads(done.stdout)}
+    numbers = _change_record()["cards"]
+    assert cards["Förändringsdetektering"] == {"title": "Förändringsdetektering",
+                                               "value": f"{100 * numbers['change_fraction']:.1f}%",
+                                               "detail": f"{numbers['n_regions']} regioner"}
+    assert cards["dNBR Hög svårighetsgrad"] == {"title": "dNBR Hög svårighetsgrad",
+                                                "value": f"{numbers['high_severity_km2']:.1f} km²",
+                                                "detail": f"{100 * numbers['high_severity_fraction']:.1f}% av området"}
+    assert numbers["high_severity_km2"] == round(
+        numbers["high_severity_pixels"] * numbers["pixel_area_m2"] / 1e6, 2)

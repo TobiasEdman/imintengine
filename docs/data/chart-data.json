@@ -359,9 +359,9 @@
         "change",
         "l2"
       ],
-      "produced_by": "scripts/showcase_fire_nmd_charts.py",
-      "produced_at": "2026-11-29T20:38:44.125531+00:00",
-      "git_sha": "5a44c712916c4aae98421f247ca8e2dee8286653",
+      "produced_by": "scripts/showcase_fire_change.py",
+      "produced_at": "2026-11-29T22:14:24.161972+00:00",
+      "git_sha": "dca8fa2eb7045262f490b66d70c032049e0399b1",
       "git_dirty": false,
       "aoi": {
         "crs": "EPSG:3006",
@@ -419,36 +419,6 @@
             "size": 148
           }
         },
-        "change_fraction": 0.2274,
-        "n_regions": 49,
-        "bands_used": [
-          "B02",
-          "B03",
-          "B04",
-          "B08",
-          "B11",
-          "B12"
-        ],
-        "valid_pixels": 149253,
-        "cloud_masked_pixels": 0,
-        "dnbr_mean": 0.2906,
-        "dnbr_severity": {
-          "high_severity": 0.0894,
-          "moderate_high": 0.1871,
-          "moderate_low": 0.2229,
-          "low_severity": 0.2312,
-          "unburned": 0.2371
-        },
-        "grid_alignment": {
-          "offset_row": 0,
-          "offset_col": 0,
-          "aligned_shape": [
-            559,
-            267
-          ],
-          "subpixel_dy": -0.0605,
-          "subpixel_dx": 0.1306
-        },
         "inputs": {
           "bands_meta": {
             "file": "2018-07-24_bands_meta.json",
@@ -491,6 +461,50 @@
               "sha256": "384070a6601d8fda0f569325517074efb3c28572138eade2f7492bb471c9fe4e",
               "size": 597140
             }
+          }
+        },
+        "change_fraction": 0.2274,
+        "n_regions": 49,
+        "bands_used": [
+          "B02",
+          "B03",
+          "B04",
+          "B08",
+          "B11",
+          "B12"
+        ],
+        "valid_pixels": 149253,
+        "cloud_masked_pixels": 0,
+        "dnbr_mean": 0.2906,
+        "dnbr_severity": {
+          "high_severity": 0.0894,
+          "moderate_high": 0.1871,
+          "moderate_low": 0.2229,
+          "low_severity": 0.2312,
+          "unburned": 0.2371
+        },
+        "grid_alignment": {
+          "offset_row": 0,
+          "offset_col": 0,
+          "aligned_shape": [
+            559,
+            267
+          ],
+          "subpixel_dy": -0.0605,
+          "subpixel_dx": 0.1306
+        },
+        "outputs": {
+          "change_mask": {
+            "dtype": "bool",
+            "sha256": "cd5900f1c0b87f4dd17d1c48d26315e2822bf14430787908b988c0a242b90fd2"
+          },
+          "change_diff": {
+            "dtype": "float32",
+            "sha256": "69b8437fd5f0f1e8823faef222c240ca618b5efb090401ee49e377b4fd99a88a"
+          },
+          "dnbr": {
+            "dtype": "float32",
+            "sha256": "d3688ef98f4d38ce596115617fdc40e2b7b8c4bf395035de04680790c4914ca2"
           }
         }
       },

@@ -504,8 +504,8 @@ var TAB_CONFIG = {
     fire: {
         title: 'Brandanalys — 2018-07-24',
         summary: [
-            {title:'Förändringsdetektering',value:'22.8%',detail:'49 regioner'},
-            {title:'dNBR Hög svårighetsgrad',value:'1.2 km²',detail:'8.9% av området'},
+            {title:'Förändringsdetektering',value:'22.7%',detail:'49 regioner'},
+            {title:'dNBR Hög svårighetsgrad',value:'1.3 km²',detail:'8.9% av området'},
             {title:'NMD 2018 Marktäcke',value:'82.4% Skog',detail:'Före branden · 6 klassgrupper'},
             {title:'NMD 2023 Marktäcke',value:'77.9% Skog',detail:'Temporärt ej skog 56.2% av ytan (2018: 25.1%)'},
             {title:'Molnanalys (COT)',value:'99.9% klart',detail:'COT medel: 0.0017'}
