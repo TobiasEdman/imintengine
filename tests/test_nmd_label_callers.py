@@ -1,4 +1,4 @@
-"""NMD label callers build real labels.
+"""NMD label callers build real labels, or fail loudly.
 
 ``nmd_raster_to_lulc`` lost its ``num_classes`` argument when the 10- and
 12-class schemas were retired (1aa8b04). Callers that still passed it raised
@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from imint.fetch import NMDFetchResult
+from imint.fetch import FetchError, NMDFetchResult
 from imint.schema.class_schema import nmd_raster_to_lulc
 
 REPO = Path(__file__).resolve().parents[1]
@@ -41,6 +41,13 @@ def _nmd_returning(raster, calls):
     def fake(coords, **kwargs):
         calls.append(kwargs)
         return NMDFetchResult(nmd_raster=raster.copy())
+    return fake
+
+
+def _nmd_raising(calls):
+    def fake(coords, **kwargs):
+        calls.append(kwargs)
+        raise FetchError("NMD service unavailable")
     return fake
 
 
@@ -73,6 +80,15 @@ def test_s2_executor_saves_real_nmd_labels(s2_executor, monkeypatch, tmp_path):
     with np.load(tmp_path / TILE_NAME) as tile:
         np.testing.assert_array_equal(tile["label"], EXPECTED_LABELS)
     assert calls == [{"target_shape": SHAPE, "product": 2018}]
+
+
+def test_s2_executor_nmd_failure_saves_no_tile(s2_executor, monkeypatch, tmp_path):
+    monkeypatch.setattr(s2_executor, "fetch_nmd_data", _nmd_raising([]))
+
+    with pytest.raises(FetchError, match="NMD service unavailable"):
+        s2_executor.S2SeasonalFetchExecutor().execute()
+
+    assert list(tmp_path.iterdir()) == []
 
 
 # ── executors/seasonal_fetch.py ─────────────────────────────────────────
@@ -141,6 +157,15 @@ def test_submit_local_saves_real_nmd_labels(monkeypatch, tmp_path):
     assert calls == [{"target_shape": SHAPE, "product": 2018}]
 
 
+def test_submit_local_nmd_failure_saves_no_tile(monkeypatch, tmp_path, capsys):
+    _run_submit_local(monkeypatch, tmp_path, _nmd_raising([]))
+
+    assert list(tmp_path.iterdir()) == []
+    out = capsys.readouterr().out
+    assert "NMD service unavailable" in out
+    assert "Failed:  1" in out
+
+
 # ── Guards over every tracked caller ────────────────────────────────────
 
 def _tracked_python() -> list[str]:
@@ -180,3 +205,24 @@ def test_every_nmd_raster_to_lulc_call_binds_to_its_signature():
         "scripts/submit_s2_jobs.py",
     } <= callers, sorted(callers)
     assert not broken, "\n".join(broken)
+
+
+def test_no_except_handler_fills_labels():
+    """A failed label build must surface, never become an all-background tile."""
+    fills = {"zeros", "zeros_like", "full", "full_like", "empty", "empty_like"}
+    found = []
+    for rel in _tracked_python():
+        if rel.startswith("tests/"):
+            continue
+        for handler in ast.walk(ast.parse((REPO / rel).read_text())):
+            if not isinstance(handler, ast.ExceptHandler):
+                continue
+            for node in ast.walk(handler):
+                if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+                        and _call_name(node.value) in fills):
+                    continue
+                names = [n.id for t in node.targets for n in ast.walk(t)
+                         if isinstance(n, ast.Name)]
+                if any("label" in name.lower() for name in names):
+                    found.append(f"{rel}:{node.lineno}: {ast.unparse(node)}")
+    assert not found, "\n".join(found)

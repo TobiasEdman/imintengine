@@ -41,7 +41,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from imint.data.cdse_s2 import fetch_s2_seasonal_tile
-from imint.fetch import fetch_nmd_data, FetchError
+from imint.fetch import fetch_nmd_data
 from imint.schema.class_schema import nmd_raster_to_lulc
 
 
@@ -122,20 +122,15 @@ class S2SeasonalFetchExecutor:
         print(f"  Spectral: {n_valid}/{n_frames} frames, "
               f"shape={image.shape}")
 
-        # ── 4. Fetch NMD labels ──────────────────────────────────────────
-        try:
-            nmd_result = fetch_nmd_data(
-                coords=coords_wgs84,
-                target_shape=ref_shape,
-                product=2018,
-            )
-            labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
-            print(f"  NMD labels: shape={labels.shape}, "
-                  f"classes={np.unique(labels).tolist()}")
-        except (FetchError, Exception) as e:
-            print(f"  Warning: NMD fetch failed: {e}")
-            print(f"  Using zero labels (will need NMD re-fetch later)")
-            labels = np.zeros(ref_shape, dtype=np.uint8)
+        # ── 4. Fetch NMD labels (a failure fails the job; no tile saved) ──
+        nmd_result = fetch_nmd_data(
+            coords=coords_wgs84,
+            target_shape=ref_shape,
+            product=2018,
+        )
+        labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
+        print(f"  NMD labels: shape={labels.shape}, "
+              f"classes={np.unique(labels).tolist()}")
 
         # ── 5. Save tile (atomic write) ──────────────────────────────────
         tiles_dir.mkdir(parents=True, exist_ok=True)

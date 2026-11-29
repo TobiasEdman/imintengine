@@ -203,7 +203,7 @@ def _run_local(
     """Run S2 Process API fetch locally with ThreadPoolExecutor."""
     import numpy as np
     from imint.data.cdse_s2 import fetch_s2_seasonal_tile
-    from imint.fetch import fetch_nmd_data, FetchError
+    from imint.fetch import fetch_nmd_data
     from imint.schema.class_schema import nmd_raster_to_lulc
 
     # Filter to tiles that don't exist yet
@@ -256,16 +256,13 @@ def _run_local(
             ref_shape = (image.shape[-2], image.shape[-1])
             n_valid = int(result["temporal_mask"].sum())
 
-            # Fetch NMD labels
-            try:
-                nmd_result = fetch_nmd_data(
-                    coords=coords_wgs84,
-                    target_shape=ref_shape,
-                    product=2018,
-                )
-                labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
-            except Exception:
-                labels = np.zeros(ref_shape, dtype=np.uint8)
+            # Fetch NMD labels (a failure fails the tile; no tile saved)
+            nmd_result = fetch_nmd_data(
+                coords=coords_wgs84,
+                target_shape=ref_shape,
+                product=2018,
+            )
+            labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
 
             # Save (atomic)
             save_data = dict(result)
