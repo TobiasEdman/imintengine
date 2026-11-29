@@ -37,18 +37,21 @@ DES lists five openEO and seven STAC collections. The pipeline reads
 
 | Collection | Access | Content | From | Fit |
 |---|---|---|---|---|
-| `des_s2_msi_l2a` | openEO + STAC | L1C → L2A by FORCE 3.10 with topographic and BRDF correction ([parameter file](https://github.com/DigitalEarthSweden/digital-earth-sweden-community/blob/main/docs/source/des_s2_msi_l2a/FORCE_des_s2_msi_l2a.prm)). B02–B08, B08A, B11, B12, AOD, QAI; int16, nodata −9999; 20 m bands on a 20 m grid; stored in EPSG:3006. | 2026-05-31 | Not interchangeable with `s2_msi_l2a`: no SCL (the cloud mask is in QAI), no B01/B09, BRDF-normalised radiometry. Starts after every training year. |
+| `des_s2_msi_l2a` | openEO + STAC | L1C → L2A by FORCE 3.10.04-dev (item `processing:software`) with topographic and BRDF correction ([parameter file](https://github.com/DigitalEarthSweden/digital-earth-sweden-community/blob/69d48014ab156435e64c248667a53d42b4fde869/docs/source/des_s2_msi_l2a/FORCE_des_s2_msi_l2a.prm), the commit each item's `FORCE_parameter_file` asset pins). B02–B08, B08A, B11, B12, AOD, QAI; int16, nodata −9999 (QAI: 1); stored in EPSG:3006. | 2026-05-31 | Not interchangeable with `s2_msi_l2a`: no SCL (the cloud mask is in QAI), no B01/B09, BRDF-normalised radiometry. Starts after every training year. |
 | `des_s1_sar_rtc` | STAC only | S1 IW GRD terrain-corrected gamma0 (sarsen), VV/VH, float16, 10 m on a 100 km EPSG:3006 tile grid whose origin lies on the NMD lattice. | 2026-11-25 | Fits the tile grid without resampling, but has days of data and no openEO access. |
-| `des_s3_slstr_l2lst` | STAC only | S3 SLSTR L2 land surface temperature, plus NDVI, biome and uncertainty; 1 km on the same tile grid. | 2026-11-20 | Too coarse for 10 m tiles. |
-| `NMD_2018_Produktivitet_v1_1` | openEO + STAC | NMD 2018 productivity add-on layer. | — | Unused. |
+| `des_s3_slstr_l2lst` | STAC only | S3 SLSTR L2 land surface temperature with its uncertainty, NDVI, biome, retrieval exceptions and the `confidence_in` pixel flags (cloud, snow); 1 km on the same tile grid. | 2026-11-20 | Too coarse for 10 m tiles. |
+| `NMD_2018_Produktivitet_v1_1` | openEO + STAC | NMD 2018 productivity add-on layer; uint8, nodata 0, 10 m on the NMD lattice. | — | Unused. |
 
 **Grid.** `s2_msi_l2a` is stored in native UTM (EPSG:32632/32633/32634),
 so the server reprojects every EPSG:3006 request. `des_s2_msi_l2a` is
-stored in EPSG:3006: in a 200-item sample, all 100 tiles from UTM zone 33
-sit on the NMD 10 m lattice and none of the 100 from zones 32 and 34 do
-(FORCE reprojects with cubic convolution). `_snap_to_target_grid` applies
-a Fourier sub-pixel shift to such offsets, so a zone 32/34 file read
-directly from STAC would be interpolated twice.
+stored in EPSG:3006 (FORCE reprojects with cubic convolution). In a
+400-item sample, all 199 tiles from UTM zone 33 sit on the NMD 10 m
+lattice, with 20 m bands at exactly 20 m. None of the 201 from zones 32
+and 34 do, and in 105 of them the 20 m bands have a pixel of about
+20.002 m, not always square, so they do not nest in the 10 m bands.
+`_snap_to_target_grid` applies a Fourier sub-pixel shift to such
+offsets, so a zone 32/34 file read directly from STAC would be
+interpolated twice.
 
 **Open.** STAC assets are `s3://<tenant>:<bucket>/…` hrefs on an
 endpoint DES does not document publicly, and S1 RTC and S3 LST can only
