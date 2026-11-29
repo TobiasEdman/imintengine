@@ -102,7 +102,6 @@ def _build_job_spec(
     cloud_threshold: float,
     haze_threshold: float,
     cfs_dir: str,
-    num_classes: int,
     tile_size_px: int,
     cdse_client_id: str,
     cdse_client_secret: str,
@@ -132,7 +131,6 @@ def _build_job_spec(
             "SEASONAL_CLOUD_THRESHOLD": str(cloud_threshold),
             "B02_HAZE_THRESHOLD": str(haze_threshold),
             "TILES_DIR": "/cfs/tiles",
-            "NUM_CLASSES": str(num_classes),
             "TILE_SIZE_PX": str(tile_size_px),
             "CDSE_CLIENT_ID": cdse_client_id,
             "CDSE_CLIENT_SECRET": cdse_client_secret,
@@ -199,7 +197,6 @@ def _run_local(
     windows: list[tuple[int, int]],
     cloud_threshold: float,
     haze_threshold: float,
-    num_classes: int,
     tile_size_px: int,
     workers: int,
 ) -> None:
@@ -266,10 +263,7 @@ def _run_local(
                     target_shape=ref_shape,
                     product=2018,
                 )
-                labels = nmd_raster_to_lulc(
-                    nmd_result.nmd_raster,
-                    num_classes=num_classes,
-                )
+                labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
             except Exception:
                 labels = np.zeros(ref_shape, dtype=np.uint8)
 
@@ -368,10 +362,6 @@ def main():
     parser.add_argument(
         "--max-jobs", type=int, default=0,
         help="Max jobs to submit (0 = unlimited, default: 0)",
-    )
-    parser.add_argument(
-        "--num-classes", type=int, default=10,
-        help="NMD class count (default: 10)",
     )
     parser.add_argument(
         "--dry-run", action="store_true",
@@ -487,7 +477,6 @@ def main():
             windows=windows_list,
             cloud_threshold=args.cloud_threshold,
             haze_threshold=args.haze_threshold,
-            num_classes=args.num_classes,
             tile_size_px=args.tile_size_px,
             workers=args.workers,
         )
@@ -559,7 +548,6 @@ def main():
             cloud_threshold=args.cloud_threshold,
             haze_threshold=args.haze_threshold,
             cfs_dir=args.tiles_dir,
-            num_classes=args.num_classes,
             tile_size_px=args.tile_size_px,
             cdse_client_id=cdse_client_id,
             cdse_client_secret=cdse_client_secret,

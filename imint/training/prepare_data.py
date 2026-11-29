@@ -577,9 +577,7 @@ def prepare_training_data(config: TrainingConfig) -> None:
                     # Polite pause if we had to hit DES (not cache)
                     if not nmd_result.from_cache:
                         time.sleep(0.5)
-                    labels = nmd_raster_to_lulc(
-                        nmd_result.nmd_raster, num_classes=config.num_classes,
-                    )
+                    labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
                     valid_frac = float(np.mean(labels > 0))
                     is_sea_cell = getattr(cell, "skip_land_filter", False)
                     if valid_frac < 0.01 and not is_sea_cell:
@@ -913,10 +911,7 @@ def prepare_training_data(config: TrainingConfig) -> None:
                         target_shape=image.shape[1:],
                         product=2018,
                     )
-                    labels = nmd_raster_to_lulc(
-                        nmd_result.nmd_raster,
-                        num_classes=config.num_classes,
-                    )
+                    labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
 
                     # ── Optional: height channel ──────────────────────
                     save_kwargs = dict(
@@ -1299,10 +1294,7 @@ def prepare_training_data(config: TrainingConfig) -> None:
                     target_shape=ref_shape,
                     product=2018,
                 )
-                labels = nmd_raster_to_lulc(
-                    nmd_result.nmd_raster,
-                    num_classes=config.num_classes,
-                )
+                labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
 
                 # Sea-densified cells with no NMD coverage: assign water
                 is_sea_cell = getattr(cell, "skip_land_filter", False)
