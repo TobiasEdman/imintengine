@@ -15,16 +15,6 @@
   "lpis_total_area_ha": 123.7,
   "ndvi_mean_inside": 0.8129,
   "ndvi_std_inside": 0.0591,
-  "nmd_within_lpis": {
-    "Våtmark": {
-      "fraction": 0.0659,
-      "pixel_count": 815
-    },
-    "Åkermark": {
-      "fraction": 0.0098,
-      "pixel_count": 121
-    }
-  },
   "grazing_predictions": {
     "total_polygons": 80,
     "active_grazing": 68,

@@ -1,0 +1,551 @@
+{
+  "description": "NMD 2023 layer of the grazing tab on the tab's grid, drawn from the national raster. Written by scripts/showcase_nmd_tabs.py; the tab's other files predate it.",
+  "produced_at": "2026-11-29T20:20:32.008071+00:00",
+  "produced_by": "scripts/showcase_nmd_tabs.py",
+  "git_sha": "4de130d62605693847af46fafc479ba68b253a7f",
+  "git_dirty": false,
+  "tab": "grazing",
+  "grid": {
+    "crs": "EPSG:3006",
+    "bounds_3006": [
+      401290,
+      6199880,
+      405120,
+      6203320
+    ],
+    "shape": [
+      344,
+      383
+    ],
+    "transform": [
+      10.0,
+      0.0,
+      401290.0,
+      0.0,
+      -10.0,
+      6203320.0
+    ]
+  },
+  "nmd_2023": {
+    "file": "nmd_2023.png",
+    "product": "NMD 2023 basskikt v2.1",
+    "raster": {
+      "file": "NMD2023bas_v2_1.tif",
+      "sha256": "a1bc4a66557e2f01b5f6993eddacc585ed8617bb3acfbe430a5d01391391b0fe",
+      "size": 10852673468
+    },
+    "window": {
+      "dtype": "uint16",
+      "sha256": "93849f7de4e42e9a98e215eeb64b96f60b8c127bba37827f246b05ff5af8b6ad"
+    },
+    "qml_sha256": "0154ee34d2ccc150246ea4901adaac3765b9cf02b1ea5c2d35ff07fc800a4322",
+    "drawing": "level 2 of imint.analyzers.nmd.NMD2023_LEGEND, imint.exporters.export.save_nmd_overlay(palette='nmd2023_l2')",
+    "pixels": 131752,
+    "codes": {
+      "3": 39915,
+      "51": 589,
+      "52": 174,
+      "53": 3825,
+      "54": 1455,
+      "61": 1476,
+      "111": 464,
+      "112": 7678,
+      "113": 1092,
+      "114": 3201,
+      "115": 14683,
+      "116": 15735,
+      "117": 6957,
+      "118": 4857,
+      "121": 1711,
+      "122": 407,
+      "123": 766,
+      "124": 1547,
+      "125": 5879,
+      "126": 42,
+      "127": 200,
+      "128": 733,
+      "200": 799,
+      "211": 264,
+      "212": 3,
+      "213": 158,
+      "214": 540,
+      "215": 4,
+      "216": 8,
+      "217": 14,
+      "221": 45,
+      "222": 14,
+      "223": 105,
+      "224": 171,
+      "225": 19,
+      "226": 2,
+      "227": 25,
+      "411": 86,
+      "4211": 313,
+      "4212": 617,
+      "4213": 480,
+      "4221": 513,
+      "4222": 1213,
+      "4223": 1166,
+      "4231": 1704,
+      "4232": 4149,
+      "4233": 5954
+    },
+    "level1": {
+      "forest": {
+        "pixels": 65952,
+        "fraction": 0.5006
+      },
+      "wetland": {
+        "pixels": 2171,
+        "fraction": 0.0165
+      },
+      "cropland": {
+        "pixels": 39915,
+        "fraction": 0.303
+      },
+      "open_land": {
+        "pixels": 16195,
+        "fraction": 0.1229
+      },
+      "developed": {
+        "pixels": 6043,
+        "fraction": 0.0459
+      },
+      "water": {
+        "pixels": 1476,
+        "fraction": 0.0112
+      }
+    },
+    "legend": [
+      {
+        "key": "3",
+        "color": "#ffffbc",
+        "name": "Åkermark (underindelning saknas)",
+        "pixels": 39915
+      },
+      {
+        "key": "51",
+        "color": "#581313",
+        "name": "Exploaterad mark, byggnad",
+        "pixels": 589
+      },
+      {
+        "key": "52",
+        "color": "#e24549",
+        "name": "Exploaterad mark, ej byggnad eller väg/järnväg",
+        "pixels": 174
+      },
+      {
+        "key": "53",
+        "color": "#161616",
+        "name": "Exploaterad mark, väg/järnväg",
+        "pixels": 3825
+      },
+      {
+        "key": "54",
+        "color": "#8c1964",
+        "name": "Exploaterad mark, torvtäkt",
+        "pixels": 1455
+      },
+      {
+        "key": "61",
+        "color": "#6699cc",
+        "name": "Sjö och vattendrag",
+        "pixels": 1476
+      },
+      {
+        "key": "111",
+        "color": "#6d8b05",
+        "name": "Tallskog på fastmark",
+        "pixels": 464
+      },
+      {
+        "key": "112",
+        "color": "#2c5f00",
+        "name": "Granskog på fastmark",
+        "pixels": 7678
+      },
+      {
+        "key": "113",
+        "color": "#4e6f00",
+        "name": "Barrblandskog på fastmark",
+        "pixels": 1092
+      },
+      {
+        "key": "114",
+        "color": "#38a800",
+        "name": "Lövblandad barrskog på fastmark",
+        "pixels": 3201
+      },
+      {
+        "key": "115",
+        "color": "#4be600",
+        "name": "Triviallövskog på fastmark",
+        "pixels": 14683
+      },
+      {
+        "key": "116",
+        "color": "#aaff00",
+        "name": "Ädellövskog på fastmark",
+        "pixels": 15735
+      },
+      {
+        "key": "117",
+        "color": "#96e600",
+        "name": "Triviallövskog med ädellövinslag på fastmark",
+        "pixels": 6957
+      },
+      {
+        "key": "118",
+        "color": "#cdcd66",
+        "name": "Temporärt ej skog på fastmark",
+        "pixels": 4857
+      },
+      {
+        "key": "121",
+        "color": "#588b54",
+        "name": "Tallskog på våtmark",
+        "pixels": 1711
+      },
+      {
+        "key": "122",
+        "color": "#2f5e50",
+        "name": "Granskog på våtmark",
+        "pixels": 407
+      },
+      {
+        "key": "123",
+        "color": "#22735a",
+        "name": "Barrblandskog våtmark",
+        "pixels": 766
+      },
+      {
+        "key": "124",
+        "color": "#43876f",
+        "name": "Lövblandad barrskog på våtmark",
+        "pixels": 1547
+      },
+      {
+        "key": "125",
+        "color": "#88cd9b",
+        "name": "Triviallövskog på våtmark",
+        "pixels": 5879
+      },
+      {
+        "key": "126",
+        "color": "#a4f578",
+        "name": "Ädellövskog på våtmark",
+        "pixels": 42
+      },
+      {
+        "key": "127",
+        "color": "#abcd78",
+        "name": "Triviallövskog med ädellövinslag på våtmark",
+        "pixels": 200
+      },
+      {
+        "key": "128",
+        "color": "#888844",
+        "name": "Temporärt ej skog på våtmark",
+        "pixels": 733
+      },
+      {
+        "key": "200",
+        "color": "#c29cd5",
+        "name": "Öppen våtmark (underindelning saknas)",
+        "pixels": 799
+      },
+      {
+        "key": "211",
+        "color": "#884464",
+        "name": "Buskmyr",
+        "pixels": 264
+      },
+      {
+        "key": "212",
+        "color": "#cd6699",
+        "name": "Ristuvemyr",
+        "pixels": 3
+      },
+      {
+        "key": "213",
+        "color": "#f579b6",
+        "name": "Fastmattemyr, mager",
+        "pixels": 158
+      },
+      {
+        "key": "214",
+        "color": "#d59dbb",
+        "name": "Fastmattemyr, frodig",
+        "pixels": 540
+      },
+      {
+        "key": "215",
+        "color": "#73004b",
+        "name": "Sumpkärr",
+        "pixels": 4
+      },
+      {
+        "key": "216",
+        "color": "#a80084",
+        "name": "Mjukmattemyr",
+        "pixels": 8
+      },
+      {
+        "key": "217",
+        "color": "#e600a9",
+        "name": "Lösbottenmyr",
+        "pixels": 14
+      },
+      {
+        "key": "221",
+        "color": "#6d4286",
+        "name": "Våtmark med buskar",
+        "pixels": 45
+      },
+      {
+        "key": "222",
+        "color": "#a866cc",
+        "name": "Risdominerad våtmark",
+        "pixels": 14
+      },
+      {
+        "key": "223",
+        "color": "#aa66cd",
+        "name": "Gräsdominerad våtmark, mager",
+        "pixels": 105
+      },
+      {
+        "key": "224",
+        "color": "#c979f5",
+        "name": "Gräsdominerad våtmark, frodvuxen",
+        "pixels": 171
+      },
+      {
+        "key": "225",
+        "color": "#c29ed6",
+        "name": "Gräsdominerad våtmark, högvuxen",
+        "pixels": 19
+      },
+      {
+        "key": "226",
+        "color": "#4b0073",
+        "name": "Mossdominerad våtmark",
+        "pixels": 2
+      },
+      {
+        "key": "227",
+        "color": "#8400a8",
+        "name": "Våtmark utan växttäcke",
+        "pixels": 25
+      },
+      {
+        "key": "411",
+        "color": "#e0e0e0",
+        "name": "Öppen mark utan vegetation (ej glaciär eller varaktigt snöfält)",
+        "pixels": 86
+      },
+      {
+        "key": "4211",
+        "color": "#ccd69e",
+        "name": "Torr buskdominerad mark",
+        "pixels": 313
+      },
+      {
+        "key": "4212",
+        "color": "#abc8a6",
+        "name": "Frisk buskdominerad mark",
+        "pixels": 617
+      },
+      {
+        "key": "4213",
+        "color": "#9eb591",
+        "name": "Frisk-fuktig buskdominerad mark",
+        "pixels": 480
+      },
+      {
+        "key": "4221",
+        "color": "#d6c29e",
+        "name": "Torr risdominerad mark",
+        "pixels": 513
+      },
+      {
+        "key": "4222",
+        "color": "#cdaa66",
+        "name": "Frisk risdominerad mark",
+        "pixels": 1213
+      },
+      {
+        "key": "4223",
+        "color": "#886f44",
+        "name": "Frisk-fuktig risdominerad mark",
+        "pixels": 1166
+      },
+      {
+        "key": "4231",
+        "color": "#ffebae",
+        "name": "Torr gräsdominerad mark",
+        "pixels": 1704
+      },
+      {
+        "key": "4232",
+        "color": "#ffd27e",
+        "name": "Frisk gräsdominerad mark",
+        "pixels": 4149
+      },
+      {
+        "key": "4233",
+        "color": "#ffbe7e",
+        "name": "Frisk-fuktig gräsdominerad mark",
+        "pixels": 5954
+      }
+    ],
+    "sha256": "77c5627d178bc016b591e16252e51e2c5d08f411553323e76e4fe09d111d5e72",
+    "size": 80292
+  },
+  "lpis_blocks": {
+    "source": {
+      "service": "Jordbruksverket WFS",
+      "layer": "inspire:senaste_arslager_block"
+    },
+    "agoslag": "Bete",
+    "arslager": [
+      2025
+    ],
+    "blocks": 80,
+    "area_ha": 123.7,
+    "geometry_sha256": "5df01b1452c82d2d16f10e8893c885e675940b9a7c90504b88eef139f026b4aa",
+    "drawn_blocks": {
+      "file": "data/lpis.geojson",
+      "sha256": "b6ad67a60174ab56827b5231a6dc13271eed0de256a474d2b9691063ae0362a8",
+      "size": 52342
+    },
+    "pixels": 12369,
+    "codes": {
+      "51": 1,
+      "53": 162,
+      "111": 39,
+      "112": 4,
+      "113": 76,
+      "114": 385,
+      "115": 1317,
+      "116": 782,
+      "117": 628,
+      "118": 1,
+      "123": 1,
+      "124": 9,
+      "125": 130,
+      "127": 3,
+      "128": 2,
+      "200": 362,
+      "211": 8,
+      "212": 1,
+      "213": 71,
+      "214": 276,
+      "216": 4,
+      "217": 3,
+      "221": 10,
+      "222": 2,
+      "223": 71,
+      "224": 108,
+      "225": 4,
+      "4211": 55,
+      "4212": 117,
+      "4213": 112,
+      "4221": 176,
+      "4222": 464,
+      "4223": 351,
+      "4231": 914,
+      "4232": 2606,
+      "4233": 3114
+    },
+    "level1": {
+      "forest": {
+        "pixels": 3377,
+        "fraction": 0.273
+      },
+      "wetland": {
+        "pixels": 920,
+        "fraction": 0.0744
+      },
+      "open_land": {
+        "pixels": 7909,
+        "fraction": 0.6394
+      },
+      "developed": {
+        "pixels": 163,
+        "fraction": 0.0132
+      }
+    },
+    "chart": {
+      "labels": [
+        "Frisk-fuktig gräsdominerad mark",
+        "Frisk gräsdominerad mark",
+        "Triviallövskog på fastmark",
+        "Torr gräsdominerad mark",
+        "Ädellövskog på fastmark",
+        "Triviallövskog med ädellövinslag på fastmark",
+        "Frisk risdominerad mark",
+        "Lövblandad barrskog på fastmark",
+        "Öppen våtmark (underindelning saknas)",
+        "Frisk-fuktig risdominerad mark",
+        "Fastmattemyr, frodig",
+        "Torr risdominerad mark",
+        "Exploaterad mark, väg/järnväg",
+        "Triviallövskog på våtmark",
+        "Övriga 22 klasser (under 1% var)"
+      ],
+      "fractions": [
+        25.2,
+        21.1,
+        10.6,
+        7.4,
+        6.3,
+        5.1,
+        3.8,
+        3.1,
+        2.9,
+        2.8,
+        2.2,
+        1.4,
+        1.3,
+        1.1,
+        5.7
+      ],
+      "colors": [
+        "rgba(255,190,126,0.85)",
+        "rgba(255,210,126,0.85)",
+        "rgba(75,230,0,0.85)",
+        "rgba(255,235,174,0.85)",
+        "rgba(170,255,0,0.85)",
+        "rgba(150,230,0,0.85)",
+        "rgba(205,170,102,0.85)",
+        "rgba(56,168,0,0.85)",
+        "rgba(194,156,213,0.85)",
+        "rgba(136,111,68,0.85)",
+        "rgba(213,157,187,0.85)",
+        "rgba(214,194,158,0.85)",
+        "rgba(22,22,22,0.85)",
+        "rgba(136,205,155,0.85)",
+        "rgba(107,114,128,0.85)"
+      ],
+      "borders": [
+        "#ffbe7e",
+        "#ffd27e",
+        "#4be600",
+        "#ffebae",
+        "#aaff00",
+        "#96e600",
+        "#cdaa66",
+        "#38a800",
+        "#c29cd5",
+        "#886f44",
+        "#d59dbb",
+        "#d6c29e",
+        "#161616",
+        "#88cd9b",
+        "#6b7280"
+      ]
+    }
+  }
+}

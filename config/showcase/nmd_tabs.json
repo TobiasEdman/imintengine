@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "description": "Showcase tabs that show NMD 2023 (scripts/showcase_nmd_tabs.py). Each grid is _to_nmd_grid(coords_wgs84) of the tab's generator script, the grid of the tab's other images.",
+  "tabs": {
+    "grazing": {
+      "folder": "grazing",
+      "generator": "scripts/generate_grazing_showcase.py",
+      "coords_wgs84": {"west": 13.42, "south": 55.935, "east": 13.48, "north": 55.965},
+      "crs": "EPSG:3006",
+      "bounds_3006": [401290, 6199880, 405120, 6203320],
+      "shape": [344, 383],
+      "lpis": {"agoslag": "Bete", "drawn_blocks": "data/lpis.geojson"}
+    },
+    "marine_leisure": {
+      "folder": "marine",
+      "generator": "scripts/generate_marine_leisure_showcase.py",
+      "coords_wgs84": {"west": 11.25049, "south": 58.42763, "east": 11.30049, "north": 58.47763},
+      "crs": "EPSG:3006",
+      "bounds_3006": [281080, 6482260, 284320, 6487990],
+      "shape": [573, 324]
+    },
+    "marine_commercial": {
+      "folder": "marine_commercial",
+      "generator": "scripts/generate_marine_commercial_showcase.py",
+      "coords_wgs84": {"west": 12.56, "south": 56.01, "east": 12.7, "north": 56.06},
+      "crs": "EPSG:3006",
+      "bounds_3006": [347870, 6209570, 356800, 6215450],
+      "shape": [588, 893]
+    },
+    "vegetationskant": {
+      "folder": "vegetationskant",
+      "generator": "scripts/generate_vegetationskant_showcase.py",
+      "coords_wgs84": {"west": 13.15, "south": 58.5, "east": 13.35, "north": 58.6},
+      "crs": "EPSG:3006",
+      "bounds_3006": [392180, 6485550, 404120, 6497000],
+      "shape": [1145, 1194]
+    }
+  }
+}

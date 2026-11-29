@@ -1,0 +1,13 @@
+{
+  "id": "0178",
+  "subject": "Show NMD 2023 in the showcase tabs; fix the fire charts",
+  "description": "Tobias said 'k\u00f6r' on 2026-11-29: the Betesmark, Marin (fritid), Sj\u00f6fart and Vegetationskant tabs show NMD 2023 with Naturv\u00e5rdsverket's own classes (decided 2026-11-06), with recomputed cards; the Brand tab's NMD charts (docs/data/chart-data.json) are rebuilt on NMD 2018 in its own classes, the pre-fire baseline, matching the Brand NMD 2018 panel. Process before artefact, MANIFEST per tab. Review: per the current review route.",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/showcase-nmd2023-tabs",
+  "created_at": "2026-11-29T19:53:06Z",
+  "updated_at": "2026-11-29T19:53:08Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-11-29T19:53:08Z"
+}
