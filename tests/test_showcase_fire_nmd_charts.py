@@ -140,3 +140,74 @@ def test_a_code_without_an_official_class_is_refused_before_writing(tmp_path: Pa
     result = _run(args)
     assert result.returncode != 0 and "codes without a class in the pinned style: [7]" in result.stderr
     assert (tmp_path / "docs/data/chart-data.json").read_text() == before
+
+
+# ── The published charts (docs/data/chart-data.json) ────────────────────────
+
+import re  # noqa: E402
+
+CHART_DATA = REPO / "docs/data/chart-data.json"
+FIRE_MANIFEST = REPO / "docs/showcase/fire/MANIFEST.json"
+
+
+def _published() -> tuple[dict, dict]:
+    data = json.loads(CHART_DATA.read_text())
+    return data, data["_meta"]["fire_nmd_2018"]
+
+
+def test_the_charts_are_built_from_the_recorded_counts() -> None:
+    sys.path.insert(0, str(REPO))
+    from scripts.showcase_fire_nmd_charts import charts
+
+    data, meta = _published()
+    assert meta["keys"] == ["change", "l2"] and meta["produced_by"] == "scripts/showcase_fire_nmd_charts.py"
+    built = charts(meta["classes"], meta["nmd_2018"]["pixels"])
+    assert {key: data[key] for key in meta["keys"]} == built
+    assert sum(c["pixels"] for c in meta["classes"]) == meta["nmd_2018"]["pixels"] == 559 * 267
+    # Every pixel is in a class, so the changed pixels add up to the analyzer's change fraction.
+    changed = sum(c["changed_pixels"] for c in meta["classes"])
+    assert round(changed / meta["nmd_2018"]["pixels"], 4) == meta["change_detection"]["change_fraction"]
+
+
+def test_the_classes_are_the_fire_tabs_nmd_2018_panel() -> None:
+    """Same window, raster and style as the panel; the classes, names, colours and counts of its legend."""
+    _, meta = _published()
+    panel = json.loads(FIRE_MANIFEST.read_text())["nmd_2018"]
+    assert meta["nmd_2018"]["window"] == panel["window"]
+    assert meta["nmd_2018"]["raster"] == panel["raster"]
+    assert meta["nmd_2018"]["qml_sha256"] == panel["qml_sha256"] == NMD2018_QML_SHA256
+    assert [(str(c["code"]), c["name"], c["color"], c["pixels"]) for c in meta["classes"]] == [
+        (e["key"], e["name"], e["color"], e["pixels"]) for e in panel["legend"]]
+
+
+def test_the_run_names_no_input_path_and_no_other_position() -> None:
+    _, meta = _published()
+    text = json.dumps({k: v for k, v in meta.items() if k != "produced_at"}, ensure_ascii=False)
+    assert "/Users/" not in text and str(Path.home()) not in text and "/tmp" not in text
+    assert not re.search(r"°|\b\d{2}\.\d{3,}\b|holdoutval_|nfi20\d\d_|\bplot", text, re.I)
+
+    def numbers(value):
+        """Every number but pixel counts and file sizes, which are no positions."""
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key not in ("pixels", "size", "changed_pixels", "valid_pixels"):
+                    yield from numbers(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from numbers(item)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            yield value
+
+    aoi = {*meta["aoi"]["bounds_3006"], *meta["aoi"]["transform"]}
+    positions = {n for n in numbers(meta) if 200_000 <= n <= 1_000_000 or 6_100_000 <= n <= 7_700_000}
+    assert positions <= aoi, sorted(positions - aoi)
+
+
+def test_the_fire_tab_titles_its_charts_as_nmd_2018() -> None:
+    index = (REPO / "docs/index.html").read_text()
+    section = re.search(r'id="tab-fire">(.*?)<div class="tab-description">', index, re.S).group(1)
+    titles = re.findall(r"<h[23]>([^<]+)</h[23]>", section)
+    assert titles[0] == "Korsreferens mot NMD 2018 — marktäcket före branden"
+    assert all("NMD 2018" in title for title in titles), titles
+    assert "chartSectionTitle: 'Korsreferens mot NMD 2018 — marktäcket före branden'" in (
+        REPO / "docs/js/tab-data.js").read_text()

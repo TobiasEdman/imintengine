@@ -1494,19 +1494,19 @@ python demos/cloud_models/run_comparison.py</pre>
         <div class="sub-tab-content" id="tab-fire">
             <div class="tab-dynamic"></div>
             <div class="section-header">
-                <h2>Korsreferens mot NMD (Nationellt Marktäckedata)</h2>
+                <h2>Korsreferens mot NMD 2018 — marktäcket före branden</h2>
             </div>
             <div class="charts-grid">
                 <div class="chart-card">
-                    <h3>Förändringsdetektering per markklass</h3>
+                    <h3>Förändringsdetektering per markklass (NMD 2018)</h3>
                     <canvas id="chart-change"></canvas>
                 </div>
                 <div class="chart-card">
-                    <h3>dNBR brandsvårighetsgrad per markklass</h3>
+                    <h3>Medel-dNBR per markklass (NMD 2018)</h3>
                     <canvas id="chart-dnbr"></canvas>
                 </div>
                 <div class="chart-card">
-                    <h3>Marktäcke — detaljerade klasser (Nivå 2)</h3>
+                    <h3>Marktäcke före branden (NMD 2018)</h3>
                     <canvas id="chart-l2"></canvas>
                 </div>
             </div>
@@ -1519,8 +1519,8 @@ python demos/cloud_models/run_comparison.py</pre>
 
                 <h3>NMD — Nationellt Marktäckedata</h3>
                 <p>
-                    NMD (Nationellt Marktäckedata) är Sveriges rikstäckande kartläggning av marktäcke och markanvändning, producerad av Naturvårdsverket. Datat har 10 meters upplösning och klassificerar marken i över 25 kategorier — från tallskog och granskog till åkermark, bebyggelse och vatten. I brandanalysen används NMD för att korsreferera vilka naturtyper som drabbats hårdast: diagrammet visar hur stor andel av varje markklass som ligger inom det brandpåverkade området. Detta ger viktig kontext för ekologisk bedömning och återställningsplanering.
-                    Fliken visar två utgåvor, båda med Naturvårdsverkets egna klasser och färger. NMD 2018 är bilden före branden: 82,4% av området var skog, och temporärt ej skog utgjorde 25,1% av området. NMD 2023 visar området efter branden: 77,9% skog, och temporärt ej skog utgjorde 56,2% av området. Diagrammen bygger på NMD 2018.
+                    NMD (Nationellt Marktäckedata) är Sveriges rikstäckande kartläggning av marktäcke och markanvändning, producerad av Naturvårdsverket. Datat har 10 meters upplösning och klassificerar marken i över 25 kategorier — från tallskog och granskog till åkermark, bebyggelse och vatten. I brandanalysen korsrefereras förändringsdetekteringen med marktäcket före branden: diagrammen visar för varje NMD 2018-klass hur stor andel av klassens yta som markerades som förändrad, klassens medel-dNBR och klassens andel av området. Detta ger viktig kontext för ekologisk bedömning och återställningsplanering.
+                    Fliken visar två utgåvor, båda med Naturvårdsverkets egna klasser och färger. NMD 2018 är bilden före branden: 82,4% av området var skog, och temporärt ej skog utgjorde 25,1% av området. NMD 2023 visar området efter branden: 77,9% skog, och temporärt ej skog utgjorde 56,2% av området. Diagrammen bygger på NMD 2018, med samma klasser och färger som kartan.
                     <br><em>Källa: Naturvårdsverket, &quot;Nationellt Marktäckedata (NMD).&quot; <a href="https://www.naturvardsverket.se/verktyg-och-tjanster/kartor-och-karttjanster/nationella-marktackedata/" target="_blank">naturvardsverket.se</a></em>
                 </p>
 
@@ -1776,7 +1776,7 @@ python demos/cloud_models/run_comparison.py</pre>
     <script src="js/vendor/leaflet.min.js"></script>
     <script src="js/vendor/leaflet-sync.js"></script>
     <script src="js/vendor/chart.min.js"></script>
-    <script src="js/tab-data.js?v=29"></script>
+    <script src="js/tab-data.js?v=30"></script>
     <script src="js/app.js?v=21"></script>
     <script src="js/films.js?v=2"></script>
     <script src="js/era5-gallery.js?v=2"></script>

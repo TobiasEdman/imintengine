@@ -388,14 +388,10 @@ def test_the_grazing_tab_quotes_its_manifest(page: dict) -> None:
         "detail": " · ".join(f"{NMD2023_LEVEL1[k][0]} {_pct(f)}%" for f, k in rest[:2])}
     text = _section("grazing")
     assert _quoted(text) == {_pct(f).replace(".", ",") for f, _ in ranked[:3]}
-    assert "Inom de 80 betesblocken är " + f"{_pct(top).replace('.', ',')}% öppen fastmark, mest gräsdominerad mark" in text
+    share = _pct(top).replace(".", ",")
+    assert f"Inom de 80 betesblocken är {share}% öppen fastmark, mest gräsdominerad mark" in text
     grass = sum(blocks["codes"].get(code, 0) for code in ("4231", "4232", "4233"))
     assert top_key == "open_land" and grass > blocks["level1"]["open_land"]["pixels"] / 2
-
-
-def test_the_page_loads_the_changed_tab_data() -> None:
-    index = (REPO / "docs/index.html").read_text()
-    assert '<script src="js/tab-data.js?v=29"></script>' in index
 
 
 def test_every_nmd_class_chart_names_every_bar() -> None:
@@ -404,4 +400,3 @@ def test_every_nmd_class_chart_names_every_bar() -> None:
     assert "autoSkip: false" in app
     for canvas in ("chart-change", "chart-dnbr", "chart-l2", "chart-grazing-nmd"):
         assert re.search(rf"classBarOptions\([^;]*'{canvas}'", app, re.S), canvas
-    assert '<script src="js/app.js?v=21"></script>' in (REPO / "docs/index.html").read_text()

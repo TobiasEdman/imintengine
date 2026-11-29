@@ -575,7 +575,7 @@ var TAB_CONFIG = {
         imgH: 559, imgW: 267,
         hasBgToggle: false,
         hasCharts: true,
-        chartSectionTitle: 'Korsreferens mot NMD (Nationellt Marktackedata)'
+        chartSectionTitle: 'Korsreferens mot NMD 2018 — marktäcket före branden'
     },
 
     marine_leisure: {

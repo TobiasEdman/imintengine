@@ -1,104 +1,114 @@
 {
   "change": {
     "labels": [
-      "Tallskog",
-      "Granskog",
-      "Lövskog",
-      "Blandskog",
-      "Temporärt ej skog",
-      "Sumpskog tall",
-      "Sumpskog gran",
-      "Sumpskog löv",
-      "Sumpskog bland",
-      "Sumpskog temp",
-      "Öppen våtmark",
+      "Våtmark",
       "Åkermark",
-      "Öppen mark, bar",
-      "Öppen mark, veg.",
-      "Byggnader",
-      "Infrastruktur",
-      "Vägar",
-      "Sjöar"
+      "Övrig öppen mark utan vegetation",
+      "Övrig öppen mark med vegetation",
+      "Exploaterad mark, byggnad",
+      "Exploaterad mark, ej byggnad eller väg/järnväg",
+      "Exploaterad mark, väg/järnväg",
+      "Sjö och vattendrag",
+      "Tallskog utanför våtmark",
+      "Granskog utanför våtmark",
+      "Barrblandskog utanför våtmark",
+      "Lövblandad barrskog utanför våtmark",
+      "Triviallövskog utanför våtmark",
+      "Temporärt ej skog utanför våtmark",
+      "Tallskog på våtmark",
+      "Granskog på våtmark",
+      "Barrblandskog på våtmark",
+      "Lövblandad barrskog på våtmark",
+      "Triviallövskog på våtmark",
+      "Temporärt ej skog på våtmark"
     ],
     "fractions": [
-      29.1,
-      21.3,
-      28,
-      34.2,
-      50.9,
-      24.6,
-      6,
-      40,
-      22.5,
-      22.5,
-      32.9,
-      94.8,
-      44.9,
-      32.5,
-      38.5,
-      20,
-      28.1,
-      55.9
+      23.4,
+      0.0,
+      64.8,
+      54.5,
+      7.7,
+      20.0,
+      9.0,
+      0.0,
+      8.7,
+      3.6,
+      5.2,
+      16.3,
+      28.2,
+      58.7,
+      8.7,
+      0.0,
+      0.9,
+      4.7,
+      3.3,
+      19.5
     ],
     "dnbr": [
-      0.1672,
-      0.0744,
-      0.0684,
-      0.0683,
-      0.4429,
-      0.1294,
-      -0.0583,
-      0.1456,
-      0.053,
-      0.1031,
-      0.1076,
-      0.1521,
-      0.5906,
-      0.5143,
-      0.1342,
-      0.183,
-      0.0861,
-      -0.2608
+      0.1691,
+      0.0432,
+      0.4422,
+      0.4537,
+      0.1735,
+      0.0474,
+      0.1563,
+      0.077,
+      0.2527,
+      0.2304,
+      0.2275,
+      0.3158,
+      0.3207,
+      0.4638,
+      0.2237,
+      -0.095,
+      0.2692,
+      0.1925,
+      0.1468,
+      0.2356
     ],
     "colors": [
-      "rgba(0,100,0,0.85)",
-      "rgba(34,139,34,0.85)",
-      "rgba(50,205,50,0.85)",
-      "rgba(60,179,113,0.85)",
-      "rgba(144,238,144,0.85)",
-      "rgba(46,79,46,0.85)",
-      "rgba(58,95,58,0.85)",
-      "rgba(74,127,74,0.85)",
-      "rgba(90,143,90,0.85)",
-      "rgba(122,175,122,0.85)",
-      "rgba(139,90,43,0.85)",
-      "rgba(255,215,0,0.85)",
-      "rgba(200,173,127,0.85)",
-      "rgba(210,180,140,0.85)",
-      "rgba(255,0,0,0.85)",
-      "rgba(255,69,0,0.85)",
-      "rgba(255,99,71,0.85)",
-      "rgba(0,0,255,0.85)"
+      "rgba(194,158,215,0.85)",
+      "rgba(255,255,190,0.85)",
+      "rgba(225,225,225,0.85)",
+      "rgba(255,211,127,0.85)",
+      "rgba(90,20,20,0.85)",
+      "rgba(229,70,75,0.85)",
+      "rgba(25,25,25,0.85)",
+      "rgba(102,153,205,0.85)",
+      "rgba(110,140,5,0.85)",
+      "rgba(45,95,0,0.85)",
+      "rgba(78,112,0,0.85)",
+      "rgba(56,168,0,0.85)",
+      "rgba(76,230,0,0.85)",
+      "rgba(205,205,102,0.85)",
+      "rgba(89,140,85,0.85)",
+      "rgba(48,94,80,0.85)",
+      "rgba(35,115,90,0.85)",
+      "rgba(67,136,112,0.85)",
+      "rgba(137,205,155,0.85)",
+      "rgba(137,137,68,0.85)"
     ],
     "borders": [
-      "#006400",
-      "#228B22",
-      "#32CD32",
-      "#3CB371",
-      "#90EE90",
-      "#2E4F2E",
-      "#3A5F3A",
-      "#4A7F4A",
-      "#5A8F5A",
-      "#7AAF7A",
-      "#8B5A2B",
-      "#FFD700",
-      "#C8AD7F",
-      "#D2B48C",
-      "#FF0000",
-      "#FF4500",
-      "#FF6347",
-      "#0000FF"
+      "#c29ed7",
+      "#ffffbe",
+      "#e1e1e1",
+      "#ffd37f",
+      "#5a1414",
+      "#e5464b",
+      "#191919",
+      "#6699cd",
+      "#6e8c05",
+      "#2d5f00",
+      "#4e7000",
+      "#38a800",
+      "#4ce600",
+      "#cdcd66",
+      "#598c55",
+      "#305e50",
+      "#23735a",
+      "#438870",
+      "#89cd9b",
+      "#898944"
     ]
   },
   "prithvi": {
@@ -341,52 +351,70 @@
   },
   "l2": {
     "labels": [
-      "Tallskog",
-      "Temporärt ej skog",
-      "Sjöar",
-      "Lövskog",
-      "Blandskog",
-      "Öppen våtmark",
-      "Sumpskog tall",
-      "Öppen mark, veg.",
-      "Vägar",
-      "Granskog",
-      "Sumpskog bland",
-      "Sumpskog temp",
-      "Öppen mark, bar",
-      "Sumpskog löv"
+      "Tallskog utanför våtmark",
+      "Temporärt ej skog utanför våtmark",
+      "Sjö och vattendrag",
+      "Barrblandskog utanför våtmark",
+      "Lövblandad barrskog utanför våtmark",
+      "Våtmark",
+      "Tallskog på våtmark",
+      "Övrig öppen mark med vegetation",
+      "Exploaterad mark, väg/järnväg",
+      "Granskog utanför våtmark",
+      "Triviallövskog utanför våtmark",
+      "Lövblandad barrskog på våtmark",
+      "Övrig öppen mark utan vegetation",
+      "Temporärt ej skog på våtmark",
+      "Barrblandskog på våtmark",
+      "Triviallövskog på våtmark",
+      "Åkermark",
+      "Granskog på våtmark",
+      "Exploaterad mark, byggnad",
+      "Exploaterad mark, ej byggnad eller väg/järnväg"
     ],
     "fractions": [
-      37.2,
-      26.1,
-      7.5,
-      6.8,
-      5.3,
-      5.3,
-      3.5,
-      2.2,
-      2.2,
-      1.9,
-      1.1,
-      0.4,
-      0.3,
-      0.1
+      37.22,
+      24.91,
+      7.51,
+      6.82,
+      5.28,
+      5.26,
+      3.46,
+      2.23,
+      2.21,
+      1.91,
+      1.2,
+      1.08,
+      0.31,
+      0.22,
+      0.15,
+      0.14,
+      0.04,
+      0.03,
+      0.01,
+      0.01
     ],
     "colors": [
-      "rgba(0,100,0,0.85)",
-      "rgba(144,238,144,0.85)",
-      "rgba(0,0,255,0.85)",
-      "rgba(50,205,50,0.85)",
-      "rgba(60,179,113,0.85)",
-      "rgba(139,90,43,0.85)",
-      "rgba(46,79,46,0.85)",
-      "rgba(210,180,140,0.85)",
-      "rgba(255,99,71,0.85)",
-      "rgba(34,139,34,0.85)",
-      "rgba(90,143,90,0.85)",
-      "rgba(122,175,122,0.85)",
-      "rgba(200,173,127,0.85)",
-      "rgba(74,127,74,0.85)"
+      "rgba(110,140,5,0.85)",
+      "rgba(205,205,102,0.85)",
+      "rgba(102,153,205,0.85)",
+      "rgba(78,112,0,0.85)",
+      "rgba(56,168,0,0.85)",
+      "rgba(194,158,215,0.85)",
+      "rgba(89,140,85,0.85)",
+      "rgba(255,211,127,0.85)",
+      "rgba(25,25,25,0.85)",
+      "rgba(45,95,0,0.85)",
+      "rgba(76,230,0,0.85)",
+      "rgba(67,136,112,0.85)",
+      "rgba(225,225,225,0.85)",
+      "rgba(137,137,68,0.85)",
+      "rgba(35,115,90,0.85)",
+      "rgba(137,205,155,0.85)",
+      "rgba(255,255,190,0.85)",
+      "rgba(48,94,80,0.85)",
+      "rgba(90,20,20,0.85)",
+      "rgba(229,70,75,0.85)"
     ]
   },
   "_meta": {
@@ -399,6 +427,309 @@
       "git_sha": "4de130d62605693847af46fafc479ba68b253a7f",
       "git_dirty": false,
       "source": "showcase/grazing/MANIFEST.json (lpis_blocks.chart)"
+    },
+    "fire_nmd_2018": {
+      "keys": [
+        "change",
+        "l2"
+      ],
+      "produced_by": "scripts/showcase_fire_nmd_charts.py",
+      "produced_at": "2026-11-29T20:38:44.125531+00:00",
+      "git_sha": "5a44c712916c4aae98421f247ca8e2dee8286653",
+      "git_dirty": false,
+      "aoi": {
+        "crs": "EPSG:3006",
+        "bounds_3006": [
+          521870,
+          6865550,
+          524540,
+          6871140
+        ],
+        "shape": [
+          559,
+          267
+        ],
+        "transform": [
+          10.0,
+          0.0,
+          521870.0,
+          0.0,
+          -10.0,
+          6871140.0
+        ]
+      },
+      "nmd_2018": {
+        "product": "NMD 2018 basskikt, ogeneraliserad, v1.1",
+        "raster": {
+          "file": "nmd2018bas_ogeneraliserad_v1_1.tif",
+          "sha256": "12e9f0a545f90e622fdb637ba1a4d79a3c69c1aa70ffed1c890830e9800143a8",
+          "size": 1565671027
+        },
+        "window": {
+          "dtype": "uint8",
+          "sha256": "8ecd160e9685f92a2e31627bed225f5a6287a5d02ce522a1c06551b825605cd5"
+        },
+        "qml_sha256": "8faa67351c71a641a7ee2f4e4d868c076e44e1810b9dfeec99241e3769752dfd",
+        "pixels": 149253
+      },
+      "change_detection": {
+        "analyzer": "imint.analyzers.change_detection.ChangeDetectionAnalyzer",
+        "settings": {
+          "min_region_pixels": 50,
+          "threshold": 0.15
+        },
+        "date": "2018-07-24",
+        "baseline": {
+          "_bands.npy": {
+            "sha256": "13d9717a356467cfc49c124efdb454002078f1efe0c826681e20e3958ff95317",
+            "size": 3582200
+          },
+          "_scl.npy": {
+            "sha256": "ce8b6da26713ebb8f0e18ad9438a3f67efd4640c7b42a43f5a330aa2cab8b6fd",
+            "size": 149381
+          },
+          "_geo.json": {
+            "sha256": "71635dd9bc3a1367d00dab1754c5c234f048966ef169aa01b785b7cdda0cb72b",
+            "size": 148
+          }
+        },
+        "change_fraction": 0.2274,
+        "n_regions": 49,
+        "bands_used": [
+          "B02",
+          "B03",
+          "B04",
+          "B08",
+          "B11",
+          "B12"
+        ],
+        "valid_pixels": 149253,
+        "cloud_masked_pixels": 0,
+        "dnbr_mean": 0.2906,
+        "dnbr_severity": {
+          "high_severity": 0.0894,
+          "moderate_high": 0.1871,
+          "moderate_low": 0.2229,
+          "low_severity": 0.2312,
+          "unburned": 0.2371
+        },
+        "grid_alignment": {
+          "offset_row": 0,
+          "offset_col": 0,
+          "aligned_shape": [
+            559,
+            267
+          ],
+          "subpixel_dy": -0.0605,
+          "subpixel_dx": 0.1306
+        },
+        "inputs": {
+          "bands_meta": {
+            "file": "2018-07-24_bands_meta.json",
+            "sha256": "23dd9b80e60b15d66b3a2559cab10b5c33e36e19455df653acc8d94cc7339b94",
+            "size": 825
+          },
+          "settings": {
+            "file": "analyzers_full.yaml",
+            "sha256": "e3624cec3905dc6fb72d92741627e5055790ddcdff5bfad34de8a513ac08fd72",
+            "size": 292
+          },
+          "bands": {
+            "B02": {
+              "file": "2018-07-24_B02.npy",
+              "sha256": "9307cae73aeff76914bbbf33d0b9fb35ce8827910978f0b568d53a48daef9789",
+              "size": 597140
+            },
+            "B03": {
+              "file": "2018-07-24_B03.npy",
+              "sha256": "86f32f617c40accd6bb9328091f930bb2224add67c7e33f2b299dcd836e114c8",
+              "size": 597140
+            },
+            "B04": {
+              "file": "2018-07-24_B04.npy",
+              "sha256": "a32d668ae90873f98f97a4d325a76c5093710a5652f339dc90c54a69d4b55cc4",
+              "size": 597140
+            },
+            "B08": {
+              "file": "2018-07-24_B08.npy",
+              "sha256": "d50ac43d8a147f20dd1a8cf548500b8daa295a0645f7fda5a4e2714cc54b1db4",
+              "size": 597140
+            },
+            "B11": {
+              "file": "2018-07-24_B11.npy",
+              "sha256": "b67b5dc5f1ab0096e90b4d4eef5c1272752b3bac603620ee3921c951949ce63a",
+              "size": 597140
+            },
+            "B12": {
+              "file": "2018-07-24_B12.npy",
+              "sha256": "384070a6601d8fda0f569325517074efb3c28572138eade2f7492bb471c9fe4e",
+              "size": 597140
+            }
+          }
+        }
+      },
+      "classes": [
+        {
+          "code": 2,
+          "name": "Våtmark",
+          "color": "#c29ed7",
+          "pixels": 7847,
+          "changed_pixels": 1840,
+          "mean_dnbr": 0.1691
+        },
+        {
+          "code": 3,
+          "name": "Åkermark",
+          "color": "#ffffbe",
+          "pixels": 58,
+          "changed_pixels": 0,
+          "mean_dnbr": 0.0432
+        },
+        {
+          "code": 41,
+          "name": "Övrig öppen mark utan vegetation",
+          "color": "#e1e1e1",
+          "pixels": 466,
+          "changed_pixels": 302,
+          "mean_dnbr": 0.4422
+        },
+        {
+          "code": 42,
+          "name": "Övrig öppen mark med vegetation",
+          "color": "#ffd37f",
+          "pixels": 3332,
+          "changed_pixels": 1817,
+          "mean_dnbr": 0.4537
+        },
+        {
+          "code": 51,
+          "name": "Exploaterad mark, byggnad",
+          "color": "#5a1414",
+          "pixels": 13,
+          "changed_pixels": 1,
+          "mean_dnbr": 0.1735
+        },
+        {
+          "code": 52,
+          "name": "Exploaterad mark, ej byggnad eller väg/järnväg",
+          "color": "#e5464b",
+          "pixels": 10,
+          "changed_pixels": 2,
+          "mean_dnbr": 0.0474
+        },
+        {
+          "code": 53,
+          "name": "Exploaterad mark, väg/järnväg",
+          "color": "#191919",
+          "pixels": 3292,
+          "changed_pixels": 295,
+          "mean_dnbr": 0.1563
+        },
+        {
+          "code": 61,
+          "name": "Sjö och vattendrag",
+          "color": "#6699cd",
+          "pixels": 11206,
+          "changed_pixels": 0,
+          "mean_dnbr": 0.077
+        },
+        {
+          "code": 111,
+          "name": "Tallskog utanför våtmark",
+          "color": "#6e8c05",
+          "pixels": 55546,
+          "changed_pixels": 4851,
+          "mean_dnbr": 0.2527
+        },
+        {
+          "code": 112,
+          "name": "Granskog utanför våtmark",
+          "color": "#2d5f00",
+          "pixels": 2853,
+          "changed_pixels": 102,
+          "mean_dnbr": 0.2304
+        },
+        {
+          "code": 113,
+          "name": "Barrblandskog utanför våtmark",
+          "color": "#4e7000",
+          "pixels": 10175,
+          "changed_pixels": 533,
+          "mean_dnbr": 0.2275
+        },
+        {
+          "code": 114,
+          "name": "Lövblandad barrskog utanför våtmark",
+          "color": "#38a800",
+          "pixels": 7881,
+          "changed_pixels": 1283,
+          "mean_dnbr": 0.3158
+        },
+        {
+          "code": 115,
+          "name": "Triviallövskog utanför våtmark",
+          "color": "#4ce600",
+          "pixels": 1797,
+          "changed_pixels": 506,
+          "mean_dnbr": 0.3207
+        },
+        {
+          "code": 118,
+          "name": "Temporärt ej skog utanför våtmark",
+          "color": "#cdcd66",
+          "pixels": 37182,
+          "changed_pixels": 21812,
+          "mean_dnbr": 0.4638
+        },
+        {
+          "code": 121,
+          "name": "Tallskog på våtmark",
+          "color": "#598c55",
+          "pixels": 5164,
+          "changed_pixels": 449,
+          "mean_dnbr": 0.2237
+        },
+        {
+          "code": 122,
+          "name": "Granskog på våtmark",
+          "color": "#305e50",
+          "pixels": 50,
+          "changed_pixels": 0,
+          "mean_dnbr": -0.095
+        },
+        {
+          "code": 123,
+          "name": "Barrblandskog på våtmark",
+          "color": "#23735a",
+          "pixels": 230,
+          "changed_pixels": 2,
+          "mean_dnbr": 0.2692
+        },
+        {
+          "code": 124,
+          "name": "Lövblandad barrskog på våtmark",
+          "color": "#438870",
+          "pixels": 1609,
+          "changed_pixels": 75,
+          "mean_dnbr": 0.1925
+        },
+        {
+          "code": 125,
+          "name": "Triviallövskog på våtmark",
+          "color": "#89cd9b",
+          "pixels": 213,
+          "changed_pixels": 7,
+          "mean_dnbr": 0.1468
+        },
+        {
+          "code": 128,
+          "name": "Temporärt ej skog på våtmark",
+          "color": "#898944",
+          "pixels": 329,
+          "changed_pixels": 64,
+          "mean_dnbr": 0.2356
+        }
+      ]
     }
   }
 }
