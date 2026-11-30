@@ -1,0 +1,10 @@
+{
+  "id": "0181",
+  "subject": "Record that DES S1 RTC and S3 LST are now on openEO",
+  "description": "Tobias asked on 2026-11-30 to open a PR after a re-check showed that the DES openEO /collections endpoint now lists des_s1_sar_rtc and des_s3_slstr_l2lst (all seven STAC collections are on openEO). Update the 'DES collections the pipeline does not use' section in docs/fetch_architecture.md, added in #172: Access column, the S1 RTC fit, and the Open paragraph. Not in scope: code changes, fetching from these collections, contacting DES (Tobias has notified them).",
+  "status": "pending",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/des-openeo-access",
+  "created_at": "2026-11-30T13:18:26Z",
+  "updated_at": "2026-11-30T13:18:26Z"
+}
