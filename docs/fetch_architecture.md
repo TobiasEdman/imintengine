@@ -29,17 +29,17 @@ serve:
 | **earth-search STAC** | `earth-search.aws.element84.com/v1` (`sentinel-2-l2a`) | AWS-hosted L2A catalogue, full S2 history including pre-2018. Pluggable via `stac_backend="earth-search"`. | (HTTP, no semaphore) | Anonymous |
 | **Sen2Cor L1C→L2A** | offline, `scripts/sen2cor_pipeline/` | Backfill for slots DES openEO cannot reach (year=2018 slot 0 / autumn 2017). Writes directly into the temporal stack via `_write_temporal_slot`. | k8s job (GPU pod, 4 workers) | Compute only |
 
-### DES collections the pipeline does not use (checked 2026-11-29)
+### DES collections the pipeline does not use (checked 2026-11-29, access 2026-11-30)
 
-DES lists five openEO and seven STAC collections. The pipeline reads
+DES lists the same seven collections in openEO and STAC. The pipeline reads
 `s2_msi_l2a`, and the NMD analyzer reads `NMD_2018_Basskikt_v1_1`;
 `s2_msi_l1c` is covered in `docs/des_l1c_bug_report.md`. The others:
 
 | Collection | Access | Content | From | Fit |
 |---|---|---|---|---|
 | `des_s2_msi_l2a` | openEO + STAC | L1C → L2A by FORCE 3.10.04-dev (item `processing:software`) with topographic and BRDF correction ([parameter file](https://github.com/DigitalEarthSweden/digital-earth-sweden-community/blob/69d48014ab156435e64c248667a53d42b4fde869/docs/source/des_s2_msi_l2a/FORCE_des_s2_msi_l2a.prm), the commit each item's `FORCE_parameter_file` asset pins). B02–B08, B08A, B11, B12, AOD, QAI; int16, nodata −9999 (QAI: 1); stored in EPSG:3006. | 2026-05-31 | Not interchangeable with `s2_msi_l2a`: no SCL (the cloud mask is in QAI), no B01/B09, BRDF-normalised radiometry. Starts after every training year. |
-| `des_s1_sar_rtc` | STAC only | S1 IW GRD terrain-corrected gamma0 (sarsen), VV/VH, float16, 10 m on a 100 km EPSG:3006 tile grid whose origin lies on the NMD lattice. | 2026-11-25 | Fits the tile grid without resampling, but has days of data and no openEO access. |
-| `des_s3_slstr_l2lst` | STAC only | S3 SLSTR L2 land surface temperature with its uncertainty, NDVI, biome, retrieval exceptions and the `confidence_in` pixel flags (cloud, snow); 1 km on the same tile grid. | 2026-11-20 | Too coarse for 10 m tiles. |
+| `des_s1_sar_rtc` | openEO + STAC | S1 IW GRD terrain-corrected gamma0 (sarsen), VV/VH, float16, 10 m on a 100 km EPSG:3006 tile grid whose origin lies on the NMD lattice. | 2026-11-25 | Fits the tile grid without resampling, but has days of data. |
+| `des_s3_slstr_l2lst` | openEO + STAC | S3 SLSTR L2 land surface temperature with its uncertainty, NDVI, biome, retrieval exceptions and the `confidence_in` pixel flags (cloud, snow); 1 km on the same tile grid. | 2026-11-20 | Too coarse for 10 m tiles. |
 | `NMD_2018_Produktivitet_v1_1` | openEO + STAC | NMD 2018 productivity add-on layer; uint8, nodata 0, 10 m on the NMD lattice. | — | Unused. |
 
 **Grid.** `s2_msi_l2a` is stored in native UTM (EPSG:32632/32633/32634),
@@ -54,9 +54,10 @@ offsets, so a zone 32/34 file read directly from STAC would be
 interpolated twice.
 
 **Open.** STAC assets are `s3://<tenant>:<bucket>/…` hrefs on an
-endpoint DES does not document publicly, and S1 RTC and S3 LST can only
-be read that way. Whether DES will backfill earlier years is unknown.
-Both are questions for the DES team.
+endpoint DES does not document publicly. Since 2026-11-30, openEO serves
+S1 RTC and S3 LST as well, so the hrefs are no longer the only way in.
+Whether DES will backfill earlier years is unknown. Both are questions
+for the DES team.
 
 ## The Unified Per-Slot Dispatcher
 
