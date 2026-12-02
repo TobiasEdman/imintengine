@@ -57,13 +57,26 @@ def test_classifier_outside_the_forest_classes_fails_loudly(returned):
         qe.plot_truth(volumes(VolPine=5.0), lambda row, *, dominant_frac: returned)
 
 
-def candidate(name, *failed, frame=False, overlap=False):
-    return qe.Candidate(name, frozenset(failed), frame, overlap)
+def candidate(name, *failed, frame=False, overlap=False, role="cohort"):
+    return qe.Candidate(name, role, frozenset(failed), frame, overlap)
 
 
 def test_freeze_order_prefers_the_2016_baseline_then_the_name():
     assert qe.choose_tile([candidate("b"), candidate("a")]) == qe.Choice("a", None)
     assert qe.choose_tile([candidate("a"), candidate("z", frame=True)]) == qe.Choice("z", None)
+
+
+def test_campaign_tile_precedes_the_2016_baseline_and_the_name():
+    chosen = qe.choose_tile([candidate("a", frame=True, role="holdout_copy"),
+                             candidate("z", role=qe.CAMPAIGN_ROLE)])
+    assert chosen == qe.Choice("z", None)
+
+
+def test_campaign_tiles_fall_back_to_the_2016_baseline_then_the_name():
+    tiles = [candidate("b", role="campaign"), candidate("c", frame=True, role="campaign"),
+             candidate("a", role="campaign"), candidate("0", frame=True)]
+    assert qe.choose_tile(tiles) == qe.Choice("c", None)
+    assert qe.choose_tile([candidate("b", role="campaign"), candidate("a", role="campaign")]) == qe.Choice("a", None)
 
 
 def test_tessera_gap_makes_a_preferred_tile_ineligible_and_falls_back():

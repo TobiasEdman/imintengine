@@ -192,6 +192,21 @@ def test_holdout_and_teacher_plot_years_are_never_planned(tmp_path):
     assert plan["counts"]["planned"] == len(PLOTS)
 
 
+def test_a_campaign_root_tile_wins_over_an_earlier_named_cohort_tile(tmp_path):
+    args = build_world(tmp_path)
+    (tmp_path / "campaign").mkdir()
+    write_tile(tmp_path / "campaign" / "z_2020.npz", year=2020, west=WEST)
+    index = Path(args[args.index("--plot-index") + 1])
+    frame = pd.read_parquet(index)
+    first = frame[(frame.TractID == 1) & (frame.PlotID == 1)].assign(
+        tile_name="z_2020", tile_path=str(tmp_path / "campaign" / "z_2020.npz"))
+    pd.concat([frame, first]).to_parquet(index, index=False)
+    args[args.index("--plot-index-sha256") + 1] = sha256_file(index)
+    prep.main(args + ["--root", f"campaign:{tmp_path / 'campaign'}", "--out-dir", str(tmp_path / "plan")])
+    chosen = keyed(table(tmp_path / "plan", "observations"), "tile_name")
+    assert chosen[(1, 1, 2020)] == "z_2020" and chosen[(1, 2, 2020)] == "a_2020"
+
+
 def test_float_typed_index_ids_are_written_as_canonical_decimal_strings(tmp_path):
     args = build_world(tmp_path)
     index = Path(args[args.index("--plot-index") + 1])

@@ -71,6 +71,8 @@ CHOICE_REASONS = ("no-eligible-tile", "outside-tile", "footprint-overlap")
 #: order. Truth is read last, after the choice.
 PRECEDENCE = (*CHOICE_REASONS, "invalid-truth")
 
+#: The root role whose tiles are preferred, as in the freeze's select_holdout.
+CAMPAIGN_ROLE = "campaign"
 #: Checks a candidate tile must pass to be eligible for a plot-year.
 AUDIT, YEAR, CROP, TESSERA_GAP = "audit", "year", "crop", "tessera-gap"
 
@@ -80,9 +82,9 @@ SELECTION_RULE = (
     "the NFI freeze's tile_readiness and auxiliary-input audit for both arms, "
     "its audited spectral year equals the plot-year's Year, the plot pixel lies "
     "inside every arm's centre crop, and the TESSERA embedding at the plot pixel "
-    "is not all-zero. Candidates are ordered with tiles carrying the 2016 "
-    "baseline (frame_2016_on_bar) first, then by tile name; no tile role is "
-    "preferred. "
+    "is not all-zero. Candidates are ordered as the freeze orders them: tiles "
+    "of the campaign root first, then tiles carrying the 2016 baseline "
+    "(frame_2016_on_bar), then by tile name. "
     "The first eligible tile is chosen. Without one, the first tile that fails "
     "only the crop test is chosen and the plot-year is excluded as outside-tile; "
     "otherwise the plot-year has no tile and is excluded as no-eligible-tile. "
@@ -224,6 +226,7 @@ class Candidate:
     """A tile carrying a plot-year and what was learned about it before
     inference. There is deliberately no truth here."""
     tile_name: str
+    role: str                 # the declared root the tile was found in
     failed: frozenset[str]
     has_frame_2016: bool
     overlaps_holdout: bool
@@ -238,17 +241,13 @@ class Choice:
 
 
 def choose_tile(candidates: Sequence[Candidate]) -> Choice:
-    """Apply ``SELECTION_RULE`` to one plot-year's candidate tiles.
-
-    The freeze's ``select_holdout`` also puts campaign tiles first; this order
-    does not, pending the owner's decision. Adding it needs the tile's root role
-    on ``Candidate`` (the script's ``declared_tiles`` knows it) and a leading
-    role priority in the sort key.
-    """
+    """Apply ``SELECTION_RULE`` to one plot-year's candidate tiles, ordered as
+    the freeze's ``select_holdout`` orders them (owner decision 2026-12-02)."""
     names = [c.tile_name for c in candidates]
     if not all(names) or len(set(names)) != len(names):
         raise ValueError("candidate tiles need unique, nonempty names")
-    ordered = sorted(candidates, key=lambda c: (not c.has_frame_2016, c.tile_name))
+    ordered = sorted(candidates,
+                     key=lambda c: (c.role != CAMPAIGN_ROLE, not c.has_frame_2016, c.tile_name))
     for chosen in ordered:
         if not chosen.failed:
             return Choice(chosen.tile_name, "footprint-overlap" if chosen.overlaps_holdout else None)

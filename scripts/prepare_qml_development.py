@@ -7,10 +7,9 @@ freeze's training table; neither is planned, so neither appears in any
 ledger. Each planned plot-year gets one tile under
 ``imint.eval.qml_export.SELECTION_RULE``. It reuses the freeze's tile audits
 (``prepare_nfi_holdout.tile_readiness`` and ``audit_auxiliary_inputs`` for
-both arms) and footprint reader (``training_footprints``); its tie-break is
-``frame_2016_on_bar``, then tile name, without the freeze's campaign-first
-role priority. Truth is derived afterwards, and only for plot-years the
-choice kept.
+both arms), footprint reader (``training_footprints``) and tile order:
+tiles of the ``campaign`` root first, then ``frame_2016_on_bar``, then tile
+name. Truth is derived afterwards, and only for plot-years the choice kept.
 
 The auxiliary audit needs what the freeze passed it: the JSON
 ``scripts/nfi_checkpoint_inputs.py`` prints for the two R2 cells, run under the
@@ -121,17 +120,19 @@ def arm_crops(manifest: dict) -> dict[str, int]:
     return crops
 
 
-def declared_tiles(roots: list[tuple[str, Path]]) -> tuple[dict[str, Path], list[dict]]:
-    """Tile name -> path over the roots, listed as the index and freeze list them."""
+def declared_tiles(roots: list[tuple[str, Path]]) -> tuple[dict[str, Path], dict[str, str], list[dict]]:
+    """Tile name -> path and -> root role, listed as the index and freeze list them."""
     paths: dict[str, Path] = {}
+    roles: dict[str, str] = {}
     summary = []
     for role, directory in roots:
         tiles = root_tiles(directory)
         if set(tiles) & set(paths):
             raise ValueError(f"root {role} repeats a tile name of an earlier root")
         paths.update(tiles)
+        roles.update(dict.fromkeys(tiles, role))
         summary.append({"role": role, "root": str(directory.resolve()), "tiles": len(tiles)})
-    return paths, summary
+    return paths, roles, summary
 
 
 class InputGuard:
@@ -296,7 +297,7 @@ def main(argv: list[str] | None = None) -> dict:
                                      manifest["training"]["sha256"])
     requirements = arm_requirements(args.checkpoint_inputs, args.checkpoint_inputs_sha256, manifest)
     crops = arm_crops(manifest)
-    paths, roots = declared_tiles(args.root)
+    paths, roles, roots = declared_tiles(args.root)
 
     require_columns(index, NFI_KEY + ["tile_name", "row", "col", "Easting", "Northing"])
     if missing := set(VOLUME_COLUMNS) - set(index.columns):
@@ -364,6 +365,7 @@ def main(argv: list[str] | None = None) -> dict:
             audit = audits[name]
             candidates.append(Candidate(
                 tile_name=name,
+                role=roles[name],
                 failed=failed_checks(plot_year=key[2], tile_year=None if audit is None else audit.year,
                                      in_crop=bool(in_crop[position]),
                                      tessera_at_plot=bool(tessera[position])),
