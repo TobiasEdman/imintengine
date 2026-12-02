@@ -133,7 +133,11 @@ innehåller f5-koden; Prithvi-jobben för b28 pinnar 59bd048, som saknar den.
 
 **Ordning,** varje steg på Tobias klartecken och med `kubectl --context ice
 create --dry-run=server` först: destillation, smoke, sedan f5 och kontroll.
-Utvärderingen hör till ett eget tillägg, som för TESSERA f5.
+De två fullkörningarna begär tillsammans hela namnrymdens CPU-kvot (32
+kärnor), som delas med resten av mmm-nlp-gruppen. Före starten kontrolleras
+att kvoten är oanvänd (`kubectl --context ice -n mmm-nlp-group describe
+quota`); annars körs de efter varandra. Utvärderingen hör till ett eget
+tillägg, som för TESSERA f5.
 
 ### Goda resultat, förregistrerat innan något Prithvi-resultat finns
 
