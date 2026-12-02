@@ -26,6 +26,7 @@ pytest.importorskip("sklearn")
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import crop_distill_protocol as crop_protocol
 import distill_forest_labels as distill
 import era5_smoke_provenance as provenance
 import im023_retrain as tessera
@@ -251,6 +252,7 @@ def test_main_trains_the_f5_labels_with_mains_class_weights(f5, tmp_path, capfd,
     # main's: the share is taken in the shared NMD labels, so Prithvi main's and TESSERA main's alike.
     assert written == tessera.b28_class_stats(str(f5["tiles"]), str(f5["p_b28"])) == \
         tessera.b28_class_stats(str(f5["tiles"]), str(f5["b28"]))
+    assert json.loads((checkpoints / recipe.RUN_RECORD).read_text()) == {"label_dir": str(f5["p_f5"])}
     assert "fraction head: on" in capfd.readouterr().out
 
 
@@ -270,6 +272,12 @@ def interrupted(directory: Path, *, classes: int, head: bool, status: str = "run
         {"status": status, "config": {"num_classes": classes, "enable_tradslag_head": head}}))
 
 
+def started(dirs, directory: Path, **state) -> None:
+    """``directory`` as a run of this recipe on ``dirs`` leaves it when interrupted (subprocess.run patched)."""
+    assert recipe.main(["--epochs", "30", "--checkpoint-dir", str(directory), *f5_args(dirs)]) == 0
+    interrupted(directory, **(dict(classes=recipe.CLASSES, head=True) | state))
+
+
 @pytest.mark.parametrize("held", recipe.CHECKPOINT_STATE)
 def test_existing_state_is_refused_without_resume(tmp_path, capsys, held):
     (tmp_path / held).write_bytes(b"x")
@@ -287,11 +295,50 @@ def test_resume_continues_only_this_recipes_interrupted_run(f5, tmp_path, capfd,
     run = Recorded()
     monkeypatch.setattr(recipe.subprocess, "run", run)
     checkpoints = tmp_path / "ckpt"
-    interrupted(checkpoints, **state)
+    started(f5, checkpoints, **state)
+    run.commands.clear()
+    capfd.readouterr()
     code = recipe.main(["--epochs", "30", "--checkpoint-dir", str(checkpoints), *f5_args(f5), "--resume"])
     out = capfd.readouterr().out
     assert (code, len(run.commands)) == ((0, 1) if accepted else (1, 0)), out
     assert ("resuming from" in out) == accepted and ("REFUSED --resume" in out) != accepted
+
+
+def _counted_again(d, checkpoints):
+    """The tiles' class_stats.json changed since the start: main's class weights derive otherwise now."""
+    path = d["tiles"] / "class_stats.json"
+    stats = json.loads(path.read_text())
+    path.write_text(json.dumps(stats | {"pixel_counts": {k: v + 1 for k, v in stats["pixel_counts"].items()}}))
+
+
+def _started_on_other_labels(d, checkpoints):
+    shutil.rmtree(checkpoints)
+    started(d | {"p_f5": shutil.copytree(d["p_f5"], d["p_f5"].with_name("p_f5_other"))}, checkpoints)
+
+
+@pytest.mark.parametrize("change, message", [
+    (None, None),
+    (_counted_again, "differs from the class weights derived now"),
+    (_started_on_other_labels, "p_f5_other, not"),
+    (lambda d, c: (c / recipe.RUN_RECORD).unlink(), "cannot tell which labels"),
+    (lambda d, c: (c / tessera.B28_STATS).unlink(), "cannot tell which class weights"),
+])
+def test_resume_continues_only_on_the_labels_and_class_weights_it_started_with(f5, tmp_path, capfd, monkeypatch,
+                                                                                change, message):
+    run = Recorded()
+    monkeypatch.setattr(recipe.subprocess, "run", run)
+    checkpoints = tmp_path / "ckpt"
+    started(f5, checkpoints)
+    if change:
+        change(f5, checkpoints)
+    run.commands.clear()
+    capfd.readouterr()
+    held = {p.name: p.read_bytes() for p in checkpoints.iterdir()}
+    code = recipe.main(["--epochs", "30", "--checkpoint-dir", str(checkpoints), *f5_args(f5), "--resume"])
+    out = capfd.readouterr().out
+    assert (code, len(run.commands)) == ((0, 1) if message is None else (1, 0)), out
+    assert message is None or message in out
+    assert {p.name: p.read_bytes() for p in checkpoints.iterdir()} == held     # nothing rewritten
 
 
 def test_resume_without_state_is_refused(tmp_path, capsys):
@@ -457,7 +504,12 @@ def test_training_jobs_call_the_recipes_on_the_b28_chains_hardware():
         doc = load(JOBS / name)
         setup, run = body(doc).split("# --- run ---")
         full = name != "train-smoke-job.yaml"
-        calls = [shlex.split(ln) for ln in run.splitlines() if re.search(r'"\$(F5|RETRAIN)"', ln)]
+        calls, directory = [], None
+        for ln in run.splitlines():                             # the smoke names each variant's directory D
+            if assigned := re.fullmatch(r"\s*D=(\S+)", ln):
+                directory = assigned[1]
+            elif re.search(r'"\$(F5|RETRAIN)"', ln):
+                calls.append([directory if arg == "$D" else arg for arg in shlex.split(ln)])
         assert calls == [["python3", script, *variant, "--epochs", epochs,
                           "--checkpoint-dir", f"/cephfs/checkpoints/im023/{directory}",
                           *(["${RESUME_FLAG[@]}"] if full else [])] for script, variant, epochs, directory in expected]
@@ -548,6 +600,32 @@ def test_weights_guard_links_only_the_checked_file(blob, tmp_path, damage, messa
         assert not link.is_symlink()
 
 
+#: The smoke's recipes: each refuses a directory holding a model, as they do, and the control
+#: fails while CONTROL_FAILS is set. The checkpoint directory is the last argument.
+RECIPES_STUB = """\
+python3() {
+  local d=${!#}
+  echo "$1" >> "$CALLS"
+  if [ -e "$d/best_model.pt" ]; then echo "REFUSED: $d already holds best_model.pt"; return 1; fi
+  if [ "$1" = "$RETRAIN" ] && [ -n "$CONTROL_FAILS" ]; then return 1; fi
+  mkdir -p "$d"
+  touch "$d/best_model.pt"
+}
+"""
+
+
+def smoke(root: Path, cwd: Path, sha: str, *, control_fails: bool = False) -> tuple[subprocess.CompletedProcess,
+                                                                                      list[str]]:
+    """The smoke job's run block at ``sha`` with its checkpoints under ``root``, and the recipes it called."""
+    run = body(load(JOBS / "train-smoke-job.yaml")).split("# --- run ---")[1]
+    calls = cwd / "calls"
+    calls.write_text("")
+    result = run_guard(f"SHA={sha}\nF5=f5.py\nRETRAIN=retrain.py\nCALLS={calls}\n"
+                       f"CONTROL_FAILS={'1' if control_fails else ''}\n{RECIPES_STUB}"
+                       f"{run.replace('/cephfs/checkpoints/im023', str(root))}", cwd)
+    return result, calls.read_text().split()
+
+
 def test_full_runs_need_a_smoke_that_passed_at_their_commit(tmp_path):
     """Re-pinning to a new commit invalidates the old smoke; f5 and the control need both."""
     guards = set()
@@ -555,22 +633,28 @@ def test_full_runs_need_a_smoke_that_passed_at_their_commit(tmp_path):
         run = body(load(JOBS / name)).split("# --- run ---")[1]
         guards.add(run[run.index("for v in f5 control; do"):run.index("RESUME_FLAG=")])
     (guard,) = guards
-    marks = [ln.strip() for ln in body(load(JOBS / "train-smoke-job.yaml")).splitlines()
-             if ln.strip().startswith("echo") and "_SMOKE_OK" in ln]
-    assert len(marks) == 2
     root = tmp_path / "im023"
-    for v in ("f5", "control"):
-        (root / f"prithvi600m_ice_smoke_{v}_{'a' * 12}").mkdir(parents=True)
 
-    def bash(sha: str, script: str) -> int:
-        script = script.replace("/cephfs/checkpoints/im023", str(root))
-        return run_guard(f"SHA={sha}\n{script}", tmp_path).returncode
+    def gate(sha: str) -> int:
+        return run_guard(f"SHA={sha}\n{guard.replace('/cephfs/checkpoints/im023', str(root))}", tmp_path).returncode
 
     first, second = "a" * 40, "b" * 40
-    assert bash(first, guard) == 1                               # no smoke yet
-    assert bash(first, marks[0]) == 0 and bash(first, guard) == 1   # f5's alone is not enough
-    assert bash(first, marks[1]) == 0 and bash(first, guard) == 0
-    assert bash(second, guard) == 1                              # re-pinned: first's smoke does not count
+    assert gate(first) == 1                                      # no smoke yet
+    assert smoke(root, tmp_path, first, control_fails=True)[0].returncode == 1
+    assert gate(first) == 1                                      # f5's alone is not enough
+    assert smoke(root, tmp_path, first)[0].returncode == 0 and gate(first) == 0
+    assert gate(second) == 1                                     # re-pinned: first's smoke does not count
+
+
+def test_a_smoke_rerun_repeats_only_the_variant_that_has_not_passed(tmp_path):
+    root, first = tmp_path / "im023", "a" * 40
+    result, called = smoke(root, tmp_path, first, control_fails=True)
+    assert result.returncode == 1 and called == ["f5.py", "retrain.py"]
+    result, called = smoke(root, tmp_path, first)
+    assert result.returncode == 0 and called == ["retrain.py"], result.stdout + result.stderr
+    assert f"f5: smoke passed at {first} already, skipped" in result.stdout
+    assert smoke(root, tmp_path, first)[1] == []                 # both passed: nothing reruns
+    assert smoke(root, tmp_path, "b" * 40)[1] == ["f5.py", "retrain.py"]   # a new commit smokes both
 
 
 # ── distillation job ─────────────────────────────────────────────────────────
@@ -636,8 +720,41 @@ def test_distill_job_installs_as_tessera_f5s_and_runs_where_r4s_did():
            [("cephfs", "/cephfs"), ("cephfs", "/data")]        # the plot index's absolute /data paths
 
 
-R2_CHECKPOINT = ("/cephfs/checkpoints/ladder/prithvi600m_r2/best_model.pt", 2_741_619_081,
-                 "89d544c06fd353772722dec5600a4ba8696fd8971250f471b47f6b53828d1d46")
+#: Everything the steps read, R4's gate included; the job checks each is there before any step.
+DISTILL_INPUTS = ("$CKPT", "$PIN", "$INDEX", "$R4_FEATURES", "$FREEZE", "$LABELS/relabel_manifest.json",
+                  "/cephfs/distill/prithvi600m_r2/_GATE_OK")
+
+
+def input_check(text: str) -> str:
+    """The input paths and the loop that refuses a missing one."""
+    start = text.index("\nCKPT=") + 1
+    return text[start:text.index("\ndone\n", start) + len("\ndone\n")]
+
+
+def test_distill_job_checks_its_inputs_before_any_step():
+    text = body(load(DISTILL))
+    check = input_check(text)
+    listed = check[check.index("for f in ") + len("for f in "):check.index("; do")]
+    assert set(shlex.split(listed.replace("\\\n", " "))) >= set(DISTILL_INPUTS)
+    assert text.index(check) + len(check) < text.index("# --- run ---")
+
+
+@pytest.mark.parametrize("missing", [None, *DISTILL_INPUTS])
+def test_input_check_refuses_a_missing_input(tmp_path, missing):
+    check = input_check(body(load(DISTILL))).replace("/cephfs/", f"{tmp_path}/")
+    assigned = dict(re.findall(r"^(\w+)=(\S+)$", check, re.M))
+    for listed in DISTILL_INPUTS:
+        path = Path(re.sub(r"\$(\w+)", lambda m: assigned[m[1]], listed.replace("/cephfs/", f"{tmp_path}/")))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if listed != missing:
+            path.touch()
+    result = run_guard(check, tmp_path)
+    assert result.returncode == (0 if missing is None else 1), result.stdout + result.stderr
+    assert missing is None or "FATAL: missing" in result.stdout
+
+
+#: R4's rung-2 checkpoint as the crop distillation records it; the job's copy must be its bytes.
+R2_CHECKPOINT = crop_protocol.model_protocol("prithvi600m")
 
 
 def checkpoint_guard(text: str) -> str:
@@ -647,9 +764,10 @@ def checkpoint_guard(text: str) -> str:
 
 def test_distill_job_checks_the_copied_checkpoint_before_any_step():
     text = body(load(DISTILL))
-    path, size, sha256 = R2_CHECKPOINT
     guard = checkpoint_guard(text)
-    assert f"\nCKPT={path}\n" in text and f"R2_SHA256={sha256}\n" in guard and f" -eq {size} " in guard
+    assert f"\nCKPT={R2_CHECKPOINT.checkpoint_path}\n" in text
+    assert f"R2_SHA256={R2_CHECKPOINT.checkpoint_sha256}\n" in guard
+    assert f" -eq {R2_CHECKPOINT.checkpoint_size} " in guard
     assert text.index("$LABELS/relabel_manifest.json") < text.index(guard) < text.index("# --- run ---")
 
 
@@ -659,9 +777,8 @@ def test_distill_job_checks_the_copied_checkpoint_before_any_step():
     (lambda b: b.write_bytes(b"x" * b.stat().st_size), "sha256 is not"),
 ])
 def test_checkpoint_guard_refuses_another_file(blob, tmp_path, damage, message):
-    _, size, sha256 = R2_CHECKPOINT
-    guard = (checkpoint_guard(body(load(DISTILL))).replace(sha256, blob.name)
-             .replace(str(size), str(blob.stat().st_size)))
+    guard = (checkpoint_guard(body(load(DISTILL))).replace(R2_CHECKPOINT.checkpoint_sha256, blob.name)
+             .replace(str(R2_CHECKPOINT.checkpoint_size), str(blob.stat().st_size)))
     if damage:
         damage(blob)
     result = run_guard(f"CKPT={blob}\n{guard}", tmp_path)

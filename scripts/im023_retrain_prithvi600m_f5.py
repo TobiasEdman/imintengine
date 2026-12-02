@@ -11,10 +11,10 @@ cohort with forest set {1, 2, 3, 4, 28} on the relabelled NMD labels.
     f5       29 classes, /cephfs/distill/prithvi600m_r2_f5   (this file)
     control  28 classes, /cephfs/distill/prithvi600m_r2      (im023_retrain_prithvi600m.py --variant control)
 
-Everything else is Prithvi main's: R4's flags plus the fraction head
-(im023_retrain_prithvi600m.RECIPE and FRACTION_HEAD) and main's class
-weights (``b28_class_stats`` on main's relabel manifest), so f5 minus main is
-the effect of how class 28 is labelled.
+It shares Prithvi main's recipe and class weights: R4's flags plus the
+fraction head (im023_retrain_prithvi600m.RECIPE and FRACTION_HEAD), and
+``b28_class_stats`` on main's relabel manifest. The plan compares f5 with
+the 28-class control trained beside it.
 
 The recipes this file imports are pinned by their jobs; it changes none.
 The preflight is im023_retrain_f5's without the TESSERA key check (Prithvi
@@ -25,7 +25,9 @@ reads spectral) and naming this backbone's distillation.
 
 A checkpoint directory holding a model or a resume state is refused, because
 the trainer would silently continue from it; ``--resume`` continues an
-interrupted run of this recipe instead.
+interrupted run of this recipe instead, on the labels and class weights it
+started with. The trainer records no label directory, so a run's start
+writes it to ``RUN_RECORD`` beside the class weights.
 
 Arguments after ``--`` are appended to the train_unified.py command for the
 local CPU smoke; only the Prithvi recipe's ``SMOKE_EXTRAS`` are accepted,
@@ -59,6 +61,7 @@ PATHS = {
     "f5_label_dir": "/cephfs/distill/prithvi600m_r2_f5",
     "f5_head": "/cephfs/distill/heads/prithvi600m_r2_f5_head.npz",
 }
+RUN_RECORD = "im023_f5_run.json"
 
 
 def train_args(epochs: int, checkpoint_dir: str, paths: dict[str, str]) -> list[str]:
@@ -124,6 +127,21 @@ def preflight(paths: dict[str, str]) -> list[str]:
     return problems
 
 
+def changed_inputs(checkpoint_dir: Path, label_dir: str, derived: dict) -> list[str]:
+    """Why the run in ``checkpoint_dir`` did not start on ``label_dir`` and ``derived``; empty when it did."""
+    record, stats = checkpoint_dir / RUN_RECORD, checkpoint_dir / B28_STATS
+    problems = []
+    if not record.is_file():
+        problems.append(f"{record} missing: cannot tell which labels {checkpoint_dir} trained on")
+    elif (started := json.loads(record.read_text())["label_dir"]) != label_dir:
+        problems.append(f"{checkpoint_dir} trained on {started}, not {label_dir}")
+    if not stats.is_file():
+        problems.append(f"{stats} missing: cannot tell which class weights {checkpoint_dir} trained with")
+    elif json.loads(stats.read_text()) != json.loads(json.dumps(derived)):
+        problems.append(f"{stats} differs from the class weights derived now: their inputs changed")
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     extra = argv[argv.index("--") + 1:] if "--" in argv else []
@@ -161,8 +179,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     derived = b28_class_stats(paths["data_dir"], paths["b28_label_dir"])
     target = checkpoint_dir / B28_STATS
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(derived, indent=2, ensure_ascii=False))
+    if args.resume:                                # the run continues only as it started
+        problems = changed_inputs(checkpoint_dir, paths["f5_label_dir"], derived)
+        if problems:
+            print("REFUSED --resume:\n  " + "\n  ".join(problems))
+            return 1
+    else:
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(derived, indent=2, ensure_ascii=False))
+        (checkpoint_dir / RUN_RECORD).write_text(json.dumps({"label_dir": paths["f5_label_dir"]}))
     info = derived["im023_class_28"]
     print(f"class weights: {target}: main's, class 28 = {info['share']:.2%} of class {OLD_CLASS}")
     print("fraction head: on, not in R4")

@@ -73,10 +73,22 @@ spec:
               cd /cephfs
               # --- run ---
               # _SMOKE_OK names the commit that passed; the full runs require it to be theirs.
-              python3 "$F5" --epochs 1 --checkpoint-dir "/cephfs/checkpoints/im023/prithvi600m_ice_smoke_f5_${SHA:0:12}"
-              echo "$SHA" > /cephfs/checkpoints/im023/prithvi600m_ice_smoke_f5_${SHA:0:12}/_SMOKE_OK
-              python3 "$RETRAIN" --variant control --epochs 1 --checkpoint-dir "/cephfs/checkpoints/im023/prithvi600m_ice_smoke_control_${SHA:0:12}"
-              echo "$SHA" > /cephfs/checkpoints/im023/prithvi600m_ice_smoke_control_${SHA:0:12}/_SMOKE_OK
+              # A variant that passed at $SHA is skipped: the recipe would refuse its
+              # directory, so a rerun repeats only what failed.
+              D=/cephfs/checkpoints/im023/prithvi600m_ice_smoke_f5_${SHA:0:12}
+              if grep -qsx "$SHA" "$D/_SMOKE_OK"; then
+                echo "f5: smoke passed at $SHA already, skipped"
+              else
+                python3 "$F5" --epochs 1 --checkpoint-dir "$D"
+                echo "$SHA" > "$D/_SMOKE_OK"
+              fi
+              D=/cephfs/checkpoints/im023/prithvi600m_ice_smoke_control_${SHA:0:12}
+              if grep -qsx "$SHA" "$D/_SMOKE_OK"; then
+                echo "control: smoke passed at $SHA already, skipped"
+              else
+                python3 "$RETRAIN" --variant control --epochs 1 --checkpoint-dir "$D"
+                echo "$SHA" > "$D/_SMOKE_OK"
+              fi
               echo "=== Done: $(date -u) ==="
           env:
             - name: PYTHONUNBUFFERED
