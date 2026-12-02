@@ -47,7 +47,7 @@ spec:
             - |
               set -euo pipefail
               export PYTHONUNBUFFERED=1
-              SHA=579f1303b1212fede76697c1fb8fab210b01b254
+              SHA=27a300fb0fee6390615fe9fba687902311b859c9
               [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "FATAL: source not pinned (SHA=$SHA)"; exit 1; }
               echo "=== im023-prithvi600m-f5 — $(date -u) ==="
               apt-get update -qq && apt-get install -y -qq git > /dev/null 2>&1
