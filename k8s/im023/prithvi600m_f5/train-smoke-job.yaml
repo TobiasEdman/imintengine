@@ -1,0 +1,107 @@
+# IM-023 Prithvi-600M f5 step 2a: one-epoch smoke of f5 and the control, in sequence.
+# Recipes: scripts/im023_retrain_prithvi600m_f5.py (f5) and
+# scripts/im023_retrain_prithvi600m.py --variant control (control).
+# Plan: docs/experiments/class-separability/retrain_five_forest.md (Prithvi-600M, ice)
+# Prereq: distill-f5-job.yaml done. The full runs refuse until both passed
+# at their commit.
+#
+# On the cluster ice: namespace mmm-nlp-group, PVC imint-data with the
+# /cephfs layout of training-data-cephfs. Resources, image, torch and the
+# 3 h cap are the Prithvi b28 smoke's (k8s/im023/prithvi600m/). Not taken
+# from it: the srv02 exclusion (an icekube node) and the hf-token. The
+# foundation weights are the PVC's copy, checked against their size and
+# sha256 and linked where the loader looks first; HF_HUB_OFFLINE makes any
+# download fail instead.
+#
+# Run order: distill-f5-job.yaml, this job, then train-f5-job.yaml and
+# train-control-job.yaml in parallel.
+# SHA is filled in after the push; the job refuses to start until then.
+#   kubectl --context ice create --dry-run=server -f k8s/im023/prithvi600m_f5/train-smoke-job.yaml
+#   kubectl --context ice create -f k8s/im023/prithvi600m_f5/train-smoke-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: im023-prithvi600m-ice-smoke
+  namespace: mmm-nlp-group
+  labels: { app: unified-training, purpose: im023-f5, model: prithvi600m, variant: smoke }
+spec:
+  backoffLimit: 0
+  # As R4: no Job-level deadline (it would count queue time); the run cap is
+  # on the pod below and starts when the pod starts.
+  ttlSecondsAfterFinished: 172800
+  template:
+    metadata:
+      labels: { app: unified-training, purpose: im023-f5, model: prithvi600m, variant: smoke }
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 10800   # 3 h cap for two epochs + setup
+      nodeSelector:
+        accelerator: nvidia-h100
+      containers:
+        - name: trainer
+          image: python:3.11-slim@sha256:d1e9ca7c4e78d1e8ecadb5d44bfc8e956e7a65b659a9950f569f243d72b326d0
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              export PYTHONUNBUFFERED=1
+              SHA=REPLACE_WITH_PUSHED_SHA
+              [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "FATAL: source not pinned (SHA=$SHA)"; exit 1; }
+              echo "=== im023-prithvi600m-ice-smoke — $(date -u) ==="
+              apt-get update -qq && apt-get install -y -qq git > /dev/null 2>&1
+              pip install --quiet --no-cache-dir torch==2.5.1 torchvision==0.20.1 \
+                --index-url https://download.pytorch.org/whl/cu121
+              pip install --quiet --no-cache-dir timm numpy scipy scikit-learn huggingface_hub
+              mkdir -p /workspace && cd /workspace
+              git init -q imintengine && cd imintengine
+              git remote add origin https://github.com/TobiasEdman/ImintEngine.git
+              git fetch -q --depth 1 origin "$SHA"
+              git checkout -q "$SHA"
+              test "$(git rev-parse HEAD)" = "$SHA"
+              echo "PINNED SOURCE: $SHA"
+              pip install --no-cache-dir -e '.[training]' || pip install --quiet --no-cache-dir -r requirements.txt
+              # Foundation weights: the PVC's copy, checked, never a download. The
+              # loader prefers this file to the Hub (imint/fm/loaders/prithvi.py).
+              PRITHVI_SHA256=7b92c53b0204a76bb775bd8930f045e05776251caa8c83f7367ed0b75b594702
+              PRITHVI_WEIGHTS=/cephfs/model_cache/hf/models--ibm-nasa-geospatial--Prithvi-EO-2.0-600M-TL/blobs/$PRITHVI_SHA256
+              test "$(wc -c < "$PRITHVI_WEIGHTS")" -eq 2638217218 || { echo "FATAL: $PRITHVI_WEIGHTS is not 2638217218 bytes"; exit 1; }
+              test "$(sha256sum "$PRITHVI_WEIGHTS" | cut -d' ' -f1)" = "$PRITHVI_SHA256" || { echo "FATAL: $PRITHVI_WEIGHTS sha256 is not $PRITHVI_SHA256"; exit 1; }
+              ln -s "$PRITHVI_WEIGHTS" imint/fm/prithvi_mae/Prithvi_EO_V2_600M_TL.pt
+              F5=/workspace/imintengine/scripts/im023_retrain_prithvi600m_f5.py
+              RETRAIN=/workspace/imintengine/scripts/im023_retrain_prithvi600m.py
+              cd /cephfs
+              # --- run ---
+              # _SMOKE_OK names the commit that passed; the full runs require it to be theirs.
+              python3 "$F5" --epochs 1 --checkpoint-dir "/cephfs/checkpoints/im023/prithvi600m_ice_smoke_f5_${SHA:0:12}"
+              echo "$SHA" > /cephfs/checkpoints/im023/prithvi600m_ice_smoke_f5_${SHA:0:12}/_SMOKE_OK
+              python3 "$RETRAIN" --variant control --epochs 1 --checkpoint-dir "/cephfs/checkpoints/im023/prithvi600m_ice_smoke_control_${SHA:0:12}"
+              echo "$SHA" > /cephfs/checkpoints/im023/prithvi600m_ice_smoke_control_${SHA:0:12}/_SMOKE_OK
+              echo "=== Done: $(date -u) ==="
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: HF_HUB_OFFLINE
+              value: "1"
+          resources:
+            requests:
+              cpu: "16"
+              memory: "80Gi"
+              nvidia.com/gpu: "1"
+            limits:
+              cpu: "16"
+              memory: "80Gi"
+              nvidia.com/gpu: "1"
+          volumeMounts:
+            - name: cephfs
+              mountPath: /cephfs
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: cephfs
+          persistentVolumeClaim:
+            claimName: imint-data
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Gi
