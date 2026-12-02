@@ -539,7 +539,10 @@ def synthetic_release(plan_dir: Path, release: Path) -> None:
     (release / "manifest.json").write_text(json.dumps(manifest))
 
 
-def test_plan_tables_pass_the_pinned_consumer(tmp_path):
+def pinned_consumer_check(tmp_path: Path, release: Path, args: list[str]) -> dict:
+    """qml-eo's own check of ``release`` at the pinned revision, including the
+    frozen-holdout check against the freeze ``args`` names; the import record's
+    counts and holdout check. Skips without a qml-eo checkout."""
     repo = os.environ.get("QML_EO_REPO")
     if not repo:
         pytest.skip("set QML_EO_REPO to a qml-eo-experiment checkout to run the pinned consumer's check")
@@ -550,18 +553,23 @@ def test_plan_tables_pass_the_pinned_consumer(tmp_path):
         pytest.skip(f"qml-eo at {qe.CONSUMER['revision']} or its interpreter is unavailable")
     with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
         tar.extractall(tmp_path / "consumer", filter="data")
-    args = build_world(tmp_path)
-    plan_dir = tmp_path / "plan"
-    prep.main(args + ["--out-dir", str(plan_dir)])
-    synthetic_release(plan_dir, tmp_path / "release")
-    freeze = [str(tmp_path / "freeze" / "manifest.json"), args[args.index("--freeze-manifest-sha256") + 1]]
+    freeze_dir = Path(args[args.index("--freeze-dir") + 1])
+    freeze = [str(freeze_dir / "manifest.json"), args[args.index("--freeze-manifest-sha256") + 1]]
     checked = subprocess.run(
-        [python, "-c", CONSUMER_CHECK, str(tmp_path / "consumer" / "src"), str(tmp_path / "release"), *freeze,
+        [python, "-c", CONSUMER_CHECK, str(tmp_path / "consumer" / "src"), str(release), *freeze,
          json.dumps(PRODUCER_CONSTANTS)],
         capture_output=True, text=True, env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1",
                                               "PYTHONPATH": str(tmp_path / "consumer" / "src")})
     assert checked.returncode == 0, checked.stderr
-    record = json.loads(checked.stdout)
+    return json.loads(checked.stdout)
+
+
+def test_plan_tables_pass_the_pinned_consumer(tmp_path):
+    args = build_world(tmp_path)
+    plan_dir = tmp_path / "plan"
+    prep.main(args + ["--out-dir", str(plan_dir)])
+    synthetic_release(plan_dir, tmp_path / "release")
+    record = pinned_consumer_check(tmp_path, tmp_path / "release", args)
     assert record["holdout_check"]["result"] == "plans no frozen holdout plot-year"
     assert record["holdout_check"]["frozen_plot_years"] == 1
     counts = record["counts"]

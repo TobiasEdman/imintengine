@@ -5,9 +5,9 @@ against ``qml-eo.producer-export.v1`` (``src/qml_eo/schemas/producer-export.json
 and ``src/qml_eo/imports.py`` at ``CONSUMER["revision"]``). This module holds
 that contract's producer-side constants, the exact Arrow schemas of the four
 ledger tables and of the feature shards, the truth rule, the tile choice and
-create-only writers. ``scripts/prepare_qml_development.py`` reads tiles and
-NFI data and feeds the pure functions here; nothing in this module opens a
-tile, an NFI file or a model.
+create-only writers. ``scripts/prepare_qml_development.py`` plans a release
+and ``scripts/export_qml_release.py`` runs its inference; both feed the pure
+functions here, and nothing in this module opens a tile, an NFI file or a model.
 
 Two invariants are structural. The tile choice sees only what was learned
 from tiles, never truth: ``Candidate`` has no truth field and ``plan_tables``
@@ -48,13 +48,24 @@ PLAN_SCHEMA = "imint.qml-development-plan.v1"
 PLAN_FILE = "plan.json"
 COORDINATES = MappingProxyType({"crs": "EPSG:3006", "reference": "plot"})
 
+#: The producer's own repository, as its clone URL names it.
+PRODUCER_REPOSITORY = "TobiasEdman/imintengine"
+
 #: The contract's representations and their feature widths (consumer
 #: ``bundles.REPRESENTATIONS``); each is the frozen NFI cell of that name.
 WIDTHS = MappingProxyType({"prithvi600m_r2": 256, "tessera_r2": 128})
 ARMS = tuple(WIDTHS)
+#: Both arms are the input of the final class projection, hooked as the
+#: sealed ``extract_plot_features`` hooks it (owner decision 2026-12-02).
+FEATURE_KIND = "classifier-input-hook"
+AUXILIARY_SOURCE = "checkpoint-config"
 #: Where an arm's crop sits: ``run_inference`` takes ``min(img_size, h, w)``
 #: pixels from ``((h - size) // 2, (w - size) // 2)``.
 CROP_PLACEMENT = "centre"
+#: How ``extract_plot_features._sample_feature`` brings a hooked map onto the
+#: crop's pixel grid. Resizing a map that already has the crop's size this way
+#: is the identity, so the declaration holds for both arms.
+SAMPLING = MappingProxyType({"interpolation": "bilinear", "align_corners": True})
 #: The only validity a release writes: an all-zero or non-finite vector fails
 #: the run instead of being marked zero-verified (owner decision 2026-12-02).
 VALID = "valid"
