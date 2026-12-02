@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 import numpy as np
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -35,9 +36,11 @@ def test_truth_rule_classes_and_verified_treeless(row, expected):
     assert qe.plot_truth(row, derive_nfi_forest_class) == expected
 
 
-@pytest.mark.parametrize("bad", [math.nan, None, -1.0, math.inf])
+@pytest.mark.parametrize("bad", [math.nan, None, pd.NA, -1.0, math.inf])
 def test_invalid_volume_is_invalid_truth_not_a_class(bad):
     assert qe.plot_truth(volumes(VolPine=10.0, VolBirch=bad), derive_nfi_forest_class) is None
+    nullable = pd.Series(volumes(VolPine=10.0, VolBirch=bad), dtype="Float64")
+    assert qe.plot_truth(nullable, derive_nfi_forest_class) is None
 
 
 def test_total_volume_is_the_left_to_right_sum_of_the_five_species():

@@ -27,6 +27,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 import numpy as np
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -172,10 +173,12 @@ ForestClassifier = Callable[..., int | None]
 def plot_truth(row: Mapping[str, object], classify: ForestClassifier) -> Truth | None:
     """One plot-year's truth under ``TRUTH_RULE``, or None for invalid-truth.
 
-    A missing (null), non-finite or negative volume is invalid. Zero total is
-    verified treeless; any other total is classified by ``classify``.
+    A missing (None, NaN or pandas NA), non-finite or negative volume is
+    invalid. Zero total is verified treeless; any other total is classified
+    by ``classify``.
     """
-    values = np.asarray([row[name] for name in VOLUME_COLUMNS], dtype=np.float64)
+    values = pd.array([row[name] for name in VOLUME_COLUMNS], dtype="Float64").to_numpy(
+        dtype=np.float64, na_value=np.nan)
     if not np.isfinite(values).all() or (values < 0).any():
         return None
     total = sum(values.tolist())  # left to right, as the rule writes it

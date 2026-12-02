@@ -76,7 +76,7 @@ from imint.eval.qml_export import (
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
 CHECKPOINT_INPUT_KEYS = frozenset({"cells", "computed_channels", "nan_nodata_channels"})
-AUDIT_CACHE_SCHEMA = "imint.qml-tile-audit.v1"
+AUDIT_CACHE_SCHEMA = "imint.qml-tile-audit.v2"
 #: Code that decides a tile audit; an edit to any of it invalidates the cache.
 AUDIT_SOURCES = ("scripts/prepare_qml_development.py", "scripts/prepare_nfi_holdout.py",
                  "scripts/build_pinned_plot_set.py", "imint/training/tile_time.py",
@@ -141,13 +141,13 @@ class InputGuard:
     def __init__(self) -> None:
         self._seen: dict[Path, tuple[int, int, int, int]] = {}
 
-    def capture(self, path: Path) -> tuple[int, int, int]:
-        """Record or recheck ``path``; return its (size, mtime_ns, inode)."""
+    def capture(self, path: Path) -> tuple[int, int, int, int]:
+        """Record or recheck ``path``; return its (device, inode, size, mtime_ns)."""
         info = path.stat()
         current = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
         if self._seen.setdefault(path, current) != current:
             raise ValueError(f"tile changed during planning: {path}")
-        return info.st_size, info.st_mtime_ns, info.st_ino
+        return current
 
     def recheck(self) -> None:
         for path in list(self._seen):
@@ -187,24 +187,25 @@ def holdout_boxes(holdout: pd.DataFrame, manifest: dict, paths: dict[str, Path],
                   guard: InputGuard) -> np.ndarray:
     """Footprints of every frozen-holdout tile, from the declared roots' files
     whose size and SHA-256 equal the freeze's tile records."""
-    records = manifest.get("tiles", {})
+    records = manifest["tiles"]
     names = set(holdout["tile_name"].astype(str))
     if names != set(records):
         raise ValueError("frozen holdout tiles differ from the freeze's tile records")
     if missing := names - set(paths):
         raise ValueError(f"{len(missing)} frozen-holdout tiles are absent from the declared roots")
     for name in sorted(names):
-        size, _, _ = guard.capture(paths[name])
+        _, _, size, _ = guard.capture(paths[name])
         if size != records[name]["bytes"] or sha256_file(paths[name]) != records[name]["sha256"]:
             raise ValueError(f"holdout tile differs from the frozen tile: {paths[name]}")
     footprints = training_footprints({name: paths[name] for name in names})
     return np.array([f["bbox"] for f in footprints], dtype=np.float64).reshape(-1, 4)
 
 
-def audit_key(checkpoint_inputs_sha256: str, crops: dict[str, int]) -> str:
-    """Digest of everything a tile audit depends on besides the tile itself."""
+def audit_key(checkpoint_inputs_sha256: str) -> str:
+    """Digest of everything a tile audit depends on besides the tile itself.
+    Crops are not cached, so they are not part of it."""
     inputs = {"schema": AUDIT_CACHE_SCHEMA, "checkpoint_inputs_sha256": checkpoint_inputs_sha256,
-              "crops": crops, "code": {name: sha256_file(REPO / name) for name in AUDIT_SOURCES}}
+              "code": {name: sha256_file(REPO / name) for name in AUDIT_SOURCES}}
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 
@@ -225,12 +226,12 @@ class AuditCache:
         self._path = directory / f"audit-{time.time_ns()}-{os.getpid()}.jsonl"
         self._descriptor: int | None = None
 
-    def lookup(self, name: str, stat: tuple[int, int, int],
+    def lookup(self, name: str, stat: tuple[int, int, int, int],
                pixels: list[tuple[int, int]]) -> dict | None:
         """The newest record of this tile at this stat covering every pixel."""
         for record in reversed(self._records.get(name, [])):
             if (tuple(record["stat"]) == stat
-                    and set(pixels) <= {(r, c) for r, c, _, _ in record["pixels"]}):
+                    and set(pixels) <= {(r, c) for r, c, _ in record["pixels"]}):
                 return record
         return None
 
@@ -247,18 +248,15 @@ class AuditCache:
             os.close(self._descriptor)
 
 
-def audit_record(name: str, path: Path, stat: tuple[int, int, int], key: str,
-                 pixels: list[tuple[int, int]], requirements: dict, crops: dict[str, int]) -> dict:
-    """Audit one tile and evaluate every plot pixel on it."""
+def audit_record(name: str, path: Path, stat: tuple[int, int, int, int], key: str,
+                 pixels: list[tuple[int, int]], requirements: dict) -> dict:
+    """Audit one tile and read TESSERA at every plot pixel on it."""
     audit, outcome = audit_tile(path, requirements)
     flags: list[list] = []
     if audit is not None:
         if any(not (0 <= r < audit.height and 0 <= c < audit.width) for r, c in pixels):
             raise ValueError(f"an indexed plot pixel lies outside its tile: {path}")
-        in_crop = [all(in_centre_crop(r, c, height=audit.height, width=audit.width, size=size)
-                       for size in crops.values()) for r, c in pixels]
-        flags = [[r, c, crop, tessera] for (r, c), crop, tessera
-                 in zip(pixels, in_crop, tessera_at(path, pixels), strict=True)]
+        flags = [[r, c, gap_free] for (r, c), gap_free in zip(pixels, tessera_at(path, pixels), strict=True)]
     return {"schema": AUDIT_CACHE_SCHEMA, "requirements_sha256": key, "tile_name": name,
             "stat": list(stat), "outcome": outcome,
             "audit": None if audit is None else {"year": audit.year, "height": audit.height,
@@ -323,7 +321,7 @@ def main(argv: list[str] | None = None) -> dict:
 
     guard = InputGuard()
     boxes = holdout_boxes(holdout, manifest, paths, guard)
-    key = audit_key(args.checkpoint_inputs_sha256, crops)
+    key = audit_key(args.checkpoint_inputs_sha256)
     cache = AuditCache(args.audit_cache, key)
     audits: dict[str, AuditedTile | None] = {}
     outcomes: Counter[str] = Counter()
@@ -337,16 +335,19 @@ def main(argv: list[str] | None = None) -> dict:
             stat = guard.capture(paths[name])
             record = cache.lookup(name, stat, pixels)
             if record is None:
-                record = audit_record(name, paths[name], stat, key, pixels, requirements, crops)
+                record = audit_record(name, paths[name], stat, key, pixels, requirements)
                 cache.add(record)
             else:
                 reused += 1
-            audits[name] = None if record["audit"] is None else AuditedTile(**record["audit"])
+            audit = audits[name] = None if record["audit"] is None else AuditedTile(**record["audit"])
             outcomes[record["outcome"]] += 1
-            flags = {(r, c): (crop, gap_free) for r, c, crop, gap_free in record["pixels"]}
-            if audits[name] is not None:
-                in_crop[rows.index] = [flags[pixel][0] for pixel in pixels]
-                tessera[rows.index] = [flags[pixel][1] for pixel in pixels]
+            if audit is not None:
+                gap_free = {(r, c): flag for r, c, flag in record["pixels"]}
+                # The crop is evaluated now, never cached, so a crop change cannot go stale.
+                in_crop[rows.index] = [
+                    all(in_centre_crop(r, c, height=audit.height, width=audit.width, size=size)
+                        for size in crops.values()) for r, c in pixels]
+                tessera[rows.index] = [gap_free[pixel] for pixel in pixels]
             if done % PROGRESS_EVERY == 0 or done == groups.ngroups:
                 print(f"audited {done}/{groups.ngroups} tiles, {reused} from the audit cache", flush=True)
     finally:

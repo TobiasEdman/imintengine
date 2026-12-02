@@ -378,9 +378,7 @@ def test_audit_cache_is_reused_and_a_changed_tile_is_audited_again(tmp_path, mon
     cache = tmp_path / "audit_cache"
     assert [len(f.read_text().splitlines()) for f in cache.glob("*.jsonl")] == [5]
     (cache / "crashed.jsonl").write_text('{"schema": "imint.qml-tile-')   # unterminated: ignored
-    audited = []
-    readiness = prep.tile_readiness
-    monkeypatch.setattr(prep, "tile_readiness", lambda path: audited.append(path.stem) or readiness(path))
+    audited = count_audits(monkeypatch)
     prep.main(args + ["--out-dir", str(tmp_path / "two")])
     assert audited == []
     for name in qe.FILE_NAMES.values():
@@ -389,6 +387,57 @@ def test_audit_cache_is_reused_and_a_changed_tile_is_audited_again(tmp_path, mon
     prep.main(args + ["--out-dir", str(tmp_path / "three")])
     assert audited == ["e_2020"]
     assert len(list(cache.glob("audit-*.jsonl"))) == 2
+
+
+def count_audits(monkeypatch) -> list[str]:
+    """Names of the tiles tile_readiness reads from here on."""
+    audited: list[str] = []
+    readiness = prep.tile_readiness
+    monkeypatch.setattr(prep, "tile_readiness", lambda path: audited.append(path.stem) or readiness(path))
+    return audited
+
+
+def test_a_crop_change_is_evaluated_afresh_over_a_reused_audit(tmp_path, monkeypatch):
+    args = build_world(tmp_path)
+    prep.main(args + ["--out-dir", str(tmp_path / "one")])
+    manifest_path = tmp_path / "freeze" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    for arm in AUX:
+        manifest["cells"][arm]["img_size"] = 4          # pixels 6..9 survive now
+    manifest_path.write_text(json.dumps(manifest))
+    args[args.index("--freeze-manifest-sha256") + 1] = sha256_file(manifest_path)
+    audited = count_audits(monkeypatch)
+    prep.main(args + ["--out-dir", str(tmp_path / "two")])
+    assert audited == []
+    before = keyed(table(tmp_path / "one", "exclusions"), "reason")
+    after = keyed(table(tmp_path / "two", "exclusions"), "reason")
+    assert (1, 1, 2020) not in before and after[(1, 1, 2020)] == "outside-tile"   # pixel (5, 5)
+    assert (4, 2, 2020) not in after                                              # pixel (8, 8)
+
+
+def test_a_new_checkpoint_report_digest_audits_every_tile_again(tmp_path, monkeypatch):
+    args = build_world(tmp_path)
+    prep.main(args + ["--out-dir", str(tmp_path / "one")])
+    report = Path(args[args.index("--checkpoint-inputs") + 1])
+    report.write_text(json.dumps(json.loads(report.read_text()), indent=2))   # same contract, new bytes
+    args[args.index("--checkpoint-inputs-sha256") + 1] = sha256_file(report)
+    audited = count_audits(monkeypatch)
+    prep.main(args + ["--out-dir", str(tmp_path / "two")])
+    assert sorted(audited) == ["a_2020", "b_2020", "c_2021", "d_2020", "e_2020"]
+
+
+def test_a_new_plot_pixel_on_a_cached_tile_audits_that_tile_again(tmp_path, monkeypatch):
+    args = build_world(tmp_path)
+    prep.main(args + ["--out-dir", str(tmp_path / "one")])
+    index = Path(args[args.index("--plot-index") + 1])
+    frame = pd.read_parquet(index)
+    extra = frame[(frame.TractID == 1) & (frame.PlotID == 1)].assign(TractID=7, row=11, col=11)
+    pd.concat([frame, extra]).to_parquet(index, index=False)
+    args[args.index("--plot-index-sha256") + 1] = sha256_file(index)
+    audited = count_audits(monkeypatch)
+    prep.main(args + ["--out-dir", str(tmp_path / "two")])
+    assert audited == ["a_2020"]
+    assert keyed(table(tmp_path / "two", "observations"), "tile_name")[(7, 1, 2020)] == "a_2020"
 
 
 def test_a_tile_failing_readiness_with_an_error_stops_the_plan(tmp_path):
