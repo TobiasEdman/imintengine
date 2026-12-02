@@ -1,6 +1,7 @@
-"""The QML producer contract module: truth rule, tile choice, tables, writer."""
+"""The QML producer contract module: truth rule, tile choice, tables, features, writers."""
 from __future__ import annotations
 
+import hashlib
 import math
 from pathlib import Path
 import sys
@@ -247,3 +248,93 @@ def test_json_writer_is_create_only_and_refuses_nan(tmp_path):
         qe.write_json(tmp_path / "plan.json", {"a": 1})
     with pytest.raises(ValueError):
         qe.write_json(tmp_path / "nan.json", {"a": math.nan})
+
+
+def test_centre_crop_is_the_arithmetic_of_in_centre_crop():
+    assert qe.centre_crop(height=512, width=520, size=504) == (4, 8, 504)
+    assert qe.centre_crop(height=8, width=6, size=504) == (1, 0, 6)
+
+
+def keys(count):
+    return [(str(t), "1", 2020) for t in range(1, count + 1)]
+
+
+def vectors(count, width, seed=0):
+    return np.random.default_rng(seed).uniform(0.5, 1.0, (count, width)).astype(np.float32)
+
+
+def test_feature_table_has_the_contract_schema_and_writes_every_row_valid():
+    table = qe.feature_table(keys(3), ["t", "t", "u"], vectors(3, 4))
+    assert table.schema.equals(qe.feature_schema(4))
+    assert table.column_names == ["TractID", "PlotID", "Year", "tile_name", "validity",
+                                  "f000", "f001", "f002", "f003"]
+    assert table["validity"].to_pylist() == [qe.VALID] * 3
+    assert np.array_equal(np.column_stack([table[f"f{i:03d}"].to_numpy() for i in range(4)]), vectors(3, 4))
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda v: v.__setitem__((1, slice(None)), 0.0), "all zero"),
+    (lambda v: v.__setitem__((0, 2), np.nan), "not finite"),
+    (lambda v: v.__setitem__((2, 0), np.inf), "not finite"),
+])
+def test_feature_table_refuses_what_valid_cannot_describe(change, message):
+    values = vectors(3, 4)
+    change(values)
+    with pytest.raises(ValueError, match=message):
+        qe.feature_table(keys(3), ["t"] * 3, values)
+
+
+def test_feature_table_refuses_mismatched_or_widened_input():
+    with pytest.raises(ValueError, match="one vector"):
+        qe.feature_table(keys(3), ["t"] * 2, vectors(3, 4))
+    with pytest.raises(ValueError, match="float32"):
+        qe.feature_table(keys(3), ["t"] * 3, vectors(3, 4).astype(np.float64))
+
+
+def test_feature_shards_split_under_a_reduced_bound_contiguous_and_complete(tmp_path, monkeypatch):
+    width = qe.WIDTHS["tessera_r2"]
+    rows = 400   # enough that the rows, not the 128-column footer, dominate a file
+    table = qe.feature_table(keys(rows), ["t"] * rows, vectors(rows, width))
+    whole, split = tmp_path / "whole", tmp_path / "split"
+    whole.mkdir()
+    split.mkdir()
+    [single] = qe.write_feature_shards(whole, "tessera_r2", table)
+    assert single["path"] == "tessera_r2-000.parquet" and single["rows"] == rows
+    bound = single["bytes"] // 3
+    monkeypatch.setattr(qe, "MAX_ARTIFACT_BYTES", bound)
+    records = qe.write_feature_shards(split, "tessera_r2", table)
+    assert len(records) > 3
+    assert [r["path"] for r in records] == [f"tessera_r2-{n:03d}.parquet" for n in range(len(records))]
+    for record in records:
+        path = split / record["path"]
+        parquet = pq.ParquetFile(path)
+        assert record["bytes"] == path.stat().st_size <= bound
+        assert qe.decoded_bound(parquet, qe.feature_schema(width)) <= bound
+        assert record["rows"] == parquet.metadata.num_rows
+        assert record["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    shards = [pq.read_table(split / record["path"]) for record in records]
+    assert pa.concat_tables(shards).equals(table)
+
+
+def test_a_row_over_the_bound_is_refused(tmp_path, monkeypatch):
+    table = qe.feature_table(keys(2), ["t"] * 2, vectors(2, 8))
+    monkeypatch.setattr(qe, "MAX_ARTIFACT_BYTES", 64)
+    with pytest.raises(ValueError, match="one row exceeds"):
+        qe.encode_shards(table, qe.feature_schema(8), "tessera_r2")
+
+
+@pytest.mark.parametrize("arm, number", [("prithvi600m", 0), ("tessera_r2", 1000), ("tessera_r2", -1)])
+def test_shard_names_stay_in_the_contract(arm, number):
+    with pytest.raises(ValueError, match="no shard"):
+        qe.shard_name(arm, number)
+
+
+def test_manifest_is_create_only_and_bounded(tmp_path, monkeypatch):
+    qe.write_manifest(tmp_path, {"a": 1})
+    with pytest.raises(FileExistsError):
+        qe.write_manifest(tmp_path, {"a": 1})
+    monkeypatch.setattr(qe, "MAX_MANIFEST_BYTES", 8)
+    (tmp_path / "big").mkdir()
+    with pytest.raises(ValueError, match="bound"):
+        qe.write_manifest(tmp_path / "big", {"packages": "x" * 16})
+    assert not (tmp_path / "big" / qe.MANIFEST_FILE).exists()

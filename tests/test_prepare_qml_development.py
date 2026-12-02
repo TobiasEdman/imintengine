@@ -463,17 +463,23 @@ def test_feature_extraction_still_refuses_every_partition_but_distill(tmp_path, 
     assert stopped.value.code == 2
 
 
-def contract_constants(tables, reasons, extent, canonical_id, max_parquet, max_decoded) -> dict:
-    """The constants both sides must share, in a JSON-comparable form."""
-    return {"tables": {name: [[f.name, str(f.type), f.nullable] for f in schema]
-                       for name, schema in tables.items()},
+def contract_constants(tables, reasons, extent, canonical_id, max_parquet, max_decoded,
+                       widths, features, validity, max_json) -> dict:
+    """The constants both sides must share, in a JSON-comparable form.
+    ``features`` maps a width to the feature schema of that width."""
+    def columns(schema):
+        return [[f.name, str(f.type), f.nullable] for f in schema]
+    return {"tables": {name: columns(schema) for name, schema in tables.items()},
             "reasons": dict(reasons), "extent": {axis: list(box) for axis, box in extent.items()},
             "canonical_id": canonical_id, "max_parquet_bytes": max_parquet,
-            "max_decoded_table_bytes": max_decoded}
+            "max_decoded_table_bytes": max_decoded, "widths": dict(sorted(widths.items())),
+            "features": {width: columns(features(width)) for width in sorted(set(widths.values()))},
+            "validity": validity, "max_json_bytes": max_json}
 
 
 PRODUCER_CONSTANTS = contract_constants(qe.TABLE_SCHEMAS, qe.REASONS, qe.EXTENT, qe.CANONICAL_ID.pattern,
-                                        qe.MAX_ARTIFACT_BYTES, qe.MAX_ARTIFACT_BYTES)
+                                        qe.MAX_ARTIFACT_BYTES, qe.MAX_ARTIFACT_BYTES, qe.WIDTHS,
+                                        qe.feature_schema, qe.VALID, qe.MAX_MANIFEST_BYTES)
 CONSUMER_CHECK = r"""
 import json, sys
 from pathlib import Path
@@ -483,8 +489,10 @@ from qml_eo.imports import check_export
 assert Path(qml_eo.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve()), qml_eo.__file__
 """ + inspect.getsource(contract_constants) + r"""
 consumer = contract_constants(imports.TABLES, imports.REASONS, imports.EXTENT, imports.CANONICAL_ID.pattern,
-                              artifacts.MAX_PARQUET_BYTES, bundles.MAX_DECODED_TABLE_BYTES)
-assert consumer == json.loads(sys.argv[5]), consumer
+                              artifacts.MAX_PARQUET_BYTES, bundles.MAX_DECODED_TABLE_BYTES,
+                              bundles.REPRESENTATIONS, imports._features, imports.VALIDITY[0],
+                              artifacts.MAX_JSON_BYTES)
+assert json.loads(json.dumps(consumer)) == json.loads(sys.argv[5]), consumer
 record = check_export(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
 print(json.dumps({"counts": record["counts"], "holdout_check": record["holdout_check"]}))
 """
