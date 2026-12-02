@@ -252,7 +252,8 @@ def test_main_trains_the_f5_labels_with_mains_class_weights(f5, tmp_path, capfd,
     # main's: the share is taken in the shared NMD labels, so Prithvi main's and TESSERA main's alike.
     assert written == tessera.b28_class_stats(str(f5["tiles"]), str(f5["p_b28"])) == \
         tessera.b28_class_stats(str(f5["tiles"]), str(f5["b28"]))
-    assert json.loads((checkpoints / recipe.RUN_RECORD).read_text()) == {"label_dir": str(f5["p_f5"])}
+    assert json.loads((checkpoints / recipe.RUN_RECORD).read_text()) == {
+        "label_dir": str(f5["p_f5"]), "head_sha": str(distill.load_head(str(f5["f5_head"]))["head_sha"])}
     assert "fraction head: on" in capfd.readouterr().out
 
 
@@ -316,10 +317,21 @@ def _started_on_other_labels(d, checkpoints):
     started(d | {"p_f5": shutil.copytree(d["p_f5"], d["p_f5"].with_name("p_f5_other"))}, checkpoints)
 
 
+def _distilled_again(d, checkpoints):
+    """The distillation ran again in place: a new head, every label restamped, so the preflight passes."""
+    with np.load(d["f5_head"]) as z:
+        head = dict(z)
+    np.savez(d["f5_head"], **(head | {"b2": head["b2"] + 1}))
+    stamp = distill.load_head(str(d["f5_head"]))["head_sha"]
+    for path in sorted(d["p_f5"].glob("*.npz")):
+        np.savez_compressed(path, **(relabel.load(path) | {"head_sha": np.str_(stamp)}))
+
+
 @pytest.mark.parametrize("change, message", [
     (None, None),
     (_counted_again, "differs from the class weights derived now"),
     (_started_on_other_labels, "p_f5_other, not"),
+    (_distilled_again, "started with head_sha"),
     (lambda d, c: (c / recipe.RUN_RECORD).unlink(), "cannot tell which labels"),
     (lambda d, c: (c / tessera.B28_STATS).unlink(), "cannot tell which class weights"),
 ])

@@ -26,8 +26,9 @@ reads spectral) and naming this backbone's distillation.
 A checkpoint directory holding a model or a resume state is refused, because
 the trainer would silently continue from it; ``--resume`` continues an
 interrupted run of this recipe instead, on the labels and class weights it
-started with. The trainer records no label directory, so a run's start
-writes it to ``RUN_RECORD`` beside the class weights.
+started with. The trainer records neither the label directory nor the head
+that wrote it, so a run's start writes both to ``RUN_RECORD`` beside the
+class weights; a distillation rerun in place changes the head's stamp.
 
 Arguments after ``--`` are appended to the train_unified.py command for the
 local CPU smoke; only the Prithvi recipe's ``SMOKE_EXTRAS`` are accepted,
@@ -127,14 +128,21 @@ def preflight(paths: dict[str, str]) -> list[str]:
     return problems
 
 
-def changed_inputs(checkpoint_dir: Path, label_dir: str, derived: dict) -> list[str]:
-    """Why the run in ``checkpoint_dir`` did not start on ``label_dir`` and ``derived``; empty when it did."""
+def run_record(paths: dict[str, str]) -> dict[str, str]:
+    """The labels a run trains on: their directory and the stamp of the head that wrote them."""
+    return {"label_dir": paths["f5_label_dir"], "head_sha": str(load_head(paths["f5_head"])["head_sha"])}
+
+
+def changed_inputs(checkpoint_dir: Path, run: dict[str, str], derived: dict) -> list[str]:
+    """Why the run in ``checkpoint_dir`` did not start on ``run`` and ``derived``; empty when it did."""
     record, stats = checkpoint_dir / RUN_RECORD, checkpoint_dir / B28_STATS
     problems = []
     if not record.is_file():
         problems.append(f"{record} missing: cannot tell which labels {checkpoint_dir} trained on")
-    elif (started := json.loads(record.read_text())["label_dir"]) != label_dir:
-        problems.append(f"{checkpoint_dir} trained on {started}, not {label_dir}")
+    else:
+        started = json.loads(record.read_text())
+        problems += [f"{checkpoint_dir} started with {key} {started.get(key)}, not {now}"
+                     for key, now in run.items() if started.get(key) != now]
     if not stats.is_file():
         problems.append(f"{stats} missing: cannot tell which class weights {checkpoint_dir} trained with")
     elif json.loads(stats.read_text()) != json.loads(json.dumps(derived)):
@@ -179,15 +187,16 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     derived = b28_class_stats(paths["data_dir"], paths["b28_label_dir"])
     target = checkpoint_dir / B28_STATS
+    run = run_record(paths)
     if args.resume:                                # the run continues only as it started
-        problems = changed_inputs(checkpoint_dir, paths["f5_label_dir"], derived)
+        problems = changed_inputs(checkpoint_dir, run, derived)
         if problems:
             print("REFUSED --resume:\n  " + "\n  ".join(problems))
             return 1
     else:
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(derived, indent=2, ensure_ascii=False))
-        (checkpoint_dir / RUN_RECORD).write_text(json.dumps({"label_dir": paths["f5_label_dir"]}))
+        (checkpoint_dir / RUN_RECORD).write_text(json.dumps(run))
     info = derived["im023_class_28"]
     print(f"class weights: {target}: main's, class 28 = {info['share']:.2%} of class {OLD_CLASS}")
     print("fraction head: on, not in R4")
