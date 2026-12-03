@@ -223,7 +223,7 @@ def test_release_holds_both_arms_on_the_chosen_tiles(tmp_path, monkeypatch, runt
                            "source_product": {"name": "synthetic-s2-l2a", "version": "0"},
                            "auxiliary_channels": ["dem", "height"]},
         "tessera_r2": {**common, "width": 128, "backbone": "tessera_v1", "modalities": ["tessera"],
-                       "time_inputs": ["tessera frame 0: the tile's tessera_year"],
+                       "time_inputs": ["tessera frame 0: Year"],
                        "source_product": {"name": "geotessera", "version": "0.10.2"},
                        "auxiliary_channels": ["dem"]},
     }
@@ -370,6 +370,18 @@ def test_sampling_declaration_is_what_sample_feature_does():
                          align_corners=qe.SAMPLING["align_corners"])
     torch.testing.assert_close(same, full)   # so the declaration also holds where no resize happens
     np.testing.assert_array_equal(epf._sample_feature(full, rows, cols, 6), full[0][:, rows, cols].T.numpy())
+
+
+@pytest.mark.parametrize("lag", [1, None])
+def test_the_export_refuses_a_tile_whose_tessera_year_is_not_its_year(tmp_path, lag):
+    tile = tmp_path / "t_2025.npz"
+    write_tile(tile, year=2025, west=WEST, tessera_lag=lag)
+    inventory = pa.table({"tile_name": ["t_2025"], "Year": pa.array([2025], pa.int64()),
+                          "sha256": [sha256_file(tile)]})
+    key = ("1", "1", 2025)
+    with pytest.raises(ValueError, match="another year than its own"):
+        export.tile_work([key], {key: "t_2025"}, {key: (5, 5)}, inventory, {"t_2025": tile},
+                         {"tessera_r2": CROP})
 
 
 def test_tessera_source_product_is_the_one_tile_readiness_requires(tmp_path):

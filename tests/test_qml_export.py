@@ -108,11 +108,21 @@ def test_candidate_names_must_be_unique_and_nonempty():
 
 
 def test_failed_checks_reads_nothing_more_of_an_unaudited_tile():
-    assert qe.failed_checks(plot_year=2020, tile_year=None, in_crop=False,
+    assert qe.failed_checks(plot_year=2020, tile_year=None, tessera_year=None, in_crop=False,
                             tessera_at_plot=False) == {qe.AUDIT}
-    assert qe.failed_checks(plot_year=2020, tile_year=2021, in_crop=False,
+    assert qe.failed_checks(plot_year=2020, tile_year=2021, tessera_year=2020, in_crop=False,
                             tessera_at_plot=True) == {qe.YEAR, qe.CROP}
-    assert qe.failed_checks(plot_year=2020, tile_year=2020, in_crop=True, tessera_at_plot=True) == set()
+    assert qe.failed_checks(plot_year=2020, tile_year=2020, tessera_year=2020, in_crop=True,
+                            tessera_at_plot=True) == set()
+
+
+@pytest.mark.parametrize("tessera_year", [2024, None])
+def test_a_clamped_or_missing_tessera_year_fails_its_check(tessera_year):
+    failed = qe.failed_checks(plot_year=2025, tile_year=2025, tessera_year=tessera_year, in_crop=True,
+                              tessera_at_plot=True)
+    assert failed == {qe.TESSERA_YEAR}
+    # Not a crop failure, so the plot-year has no tile rather than an outside one.
+    assert qe.choose_tile([qe.Candidate("a", "cohort", failed, True, False)]) == qe.Choice("", "no-eligible-tile")
 
 
 def test_centre_crop_matches_run_inference_offsets():

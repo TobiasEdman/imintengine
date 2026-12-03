@@ -40,7 +40,9 @@ def volumes(**values):
 
 
 def write_tile(path: Path, *, year: int, west: float, frame_2016: bool = False,
-               tessera_gap: tuple[int, int] | None = None) -> None:
+               tessera_gap: tuple[int, int] | None = None, tessera_lag: int | None = 0) -> None:
+    """``tessera_lag`` is how many years the stamped tessera_year lies before
+    the tile year, as the enricher's clamp leaves it; None stamps none."""
     tessera = np.full((128, SIDE, SIDE), 0.2, np.float32)
     if tessera_gap:
         tessera[:, tessera_gap[0], tessera_gap[1]] = 0
@@ -55,6 +57,8 @@ def write_tile(path: Path, *, year: int, west: float, frame_2016: bool = False,
         doy=np.array([280, 150, 180, 210]),
         bbox_3006=np.array([west, SOUTH, west + SIDE * 10, SOUTH + SIDE * 10]),
         dem=np.ones((SIDE, SIDE), np.float32), height=height)
+    if tessera_lag is not None:
+        data["tessera_year"] = np.int32(year - tessera_lag)
     if frame_2016:
         data.update(has_frame_2016=1, frame_2016=np.ones((6, SIDE, SIDE), np.float32),
                     s1_vv_vh_2016=np.ones((2, SIDE, SIDE), np.float32))
@@ -177,6 +181,27 @@ def test_plan_ledgers_follow_the_selection_rule(tmp_path):
     assert tiles.to_dict("list") == {
         "tile_name": ["a_2020", "d_2020", "e_2020"], "Year": [2020] * 3,
         "sha256": [sha256_file(tmp_path / "cohort" / f"{n}.npz") for n in ("a_2020", "d_2020", "e_2020")]}
+
+
+def test_a_clamped_or_missing_tessera_year_makes_a_tile_ineligible(tmp_path):
+    args = build_world(tmp_path)
+    cohort = tmp_path / "cohort"
+    write_tile(cohort / "f_2025.npz", year=2025, west=WEST, tessera_lag=1)      # clamped 2025 -> 2024
+    write_tile(cohort / "g_2025.npz", year=2025, west=WEST, tessera_lag=None)   # no stamp
+    write_tile(cohort / "k_2025.npz", year=2025, west=WEST)
+    index = Path(args[args.index("--plot-index") + 1])
+    frame = pd.read_parquet(index)
+    template = frame[(frame.TractID == 1) & (frame.PlotID == 1)]
+    added = [template.assign(TractID=8, PlotID=plot, Year=2025, tile_name=tile,
+                             tile_path=str(cohort / f"{tile}.npz"))
+             for plot, tiles in ((1, ("f_2025", "g_2025")), (2, ("f_2025", "k_2025"))) for tile in tiles]
+    pd.concat([frame, *added]).to_parquet(index, index=False)
+    args[args.index("--plot-index-sha256") + 1] = sha256_file(index)
+    prep.main(args + ["--out-dir", str(tmp_path / "plan")])
+    chosen = keyed(table(tmp_path / "plan", "observations"), "tile_name")
+    reasons = keyed(table(tmp_path / "plan", "exclusions"), "reason")
+    assert chosen[(8, 1, 2025)] == "" and reasons[(8, 1, 2025)] == "no-eligible-tile"
+    assert chosen[(8, 2, 2025)] == "k_2025" and (8, 2, 2025) not in reasons
 
 
 def test_holdout_and_teacher_plot_years_are_never_planned(tmp_path):

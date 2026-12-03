@@ -230,12 +230,16 @@ class TileWork:
     positions: np.ndarray   # the plot-years' rows in the release's feature tables
 
 
-def tile_geometry(path: Path, sha256: str, size: int) -> tuple[int, int]:
-    """A tile's height and width, read from its authenticated bytes."""
+def tile_facts(path: Path, sha256: str, size: int) -> tuple[int, int, int | None]:
+    """A tile's height, width and stamped tessera_year (None without one),
+    read from its authenticated bytes."""
     data, buffer = _load_npz_for_inference(path, expected_sha256=sha256, expected_size=size)
     try:
         height, width = data["spectral"].shape[-2:]
-        return int(height), int(width)
+        stamp = data["tessera_year"] if "tessera_year" in data else None
+        if stamp is not None and (stamp.shape != () or stamp.dtype.kind not in "iu"):
+            raise ValueError(f"malformed tessera_year: {path}")
+        return int(height), int(width), None if stamp is None else int(stamp)
     finally:
         try:
             data.close()
@@ -247,8 +251,9 @@ def tile_work(included: Sequence[Key], chosen: Mapping[Key, str], pixels: Mappin
               inventory: pa.Table, paths: Mapping[str, Path], crops: Mapping[str, int]) -> list[TileWork]:
     """The included plot-years grouped by chosen tile, in tile-name order.
 
-    Every crop must be its arm's full size on every tile, and every plot
-    pixel inside it, as the plan's eligibility test established."""
+    As the plan's eligibility test established, every tile's tessera_year
+    must be its Year, every crop its arm's full size and every plot pixel
+    inside it."""
     identities = dict(zip(inventory["tile_name"].to_pylist(),
                           zip(inventory["Year"].to_pylist(), inventory["sha256"].to_pylist(), strict=True),
                           strict=True))
@@ -264,7 +269,9 @@ def tile_work(included: Sequence[Key], chosen: Mapping[Key, str], pixels: Mappin
             raise ValueError(f"chosen tile {name} is absent from the plan's tile roots")
         path, sha256 = paths[name], identities[name][1]
         size = path.stat().st_size
-        height, width = tile_geometry(path, sha256, size)
+        height, width, tessera_year = tile_facts(path, sha256, size)
+        if tessera_year != identities[name][0]:
+            raise ValueError(f"tile {name} carries a TESSERA embedding of another year than its own")
         cells = np.array([pixels[included[position]] for position in groups[name]], dtype=np.int64)
         for arm, crop in crops.items():
             if centre_crop(height=height, width=width, size=crop)[2] != crop:
@@ -315,7 +322,7 @@ def time_inputs(model, aux_names: Sequence[str]) -> list[str]:
     spec = model.fm_spec
     [modality] = spec.input_bands
     if spec.family == "tessera":
-        inputs = [f"{modality} frame 0: the tile's tessera_year"]
+        inputs = [f"{modality} frame 0: Year"]   # the plan and tile_work require tessera_year == Year
     elif spec.family == "prithvi":
         # The years run_inference passes as temporal coordinates, with and
         # without a 2016 frame; a frame count where they differ is not declarable.

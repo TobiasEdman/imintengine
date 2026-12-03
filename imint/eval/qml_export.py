@@ -93,15 +93,21 @@ PRECEDENCE = (*CHOICE_REASONS, "invalid-truth")
 CAMPAIGN_ROLE = "campaign"
 #: Checks a candidate tile must pass to be eligible for a plot-year.
 AUDIT, YEAR, CROP, TESSERA_GAP = "audit", "year", "crop", "tessera-gap"
+#: The tile's stored ``tessera_year`` must be the plot-year's Year: the
+#: TESSERA enricher clamps a year it lacks to the nearest it has, and that
+#: embedding describes another season (owner decision 2026-12-02).
+TESSERA_YEAR = "tessera-year"
 
 SELECTION_RULE = (
     "One tile per plot-year, chosen before inference from the plot index rows "
     "of that plot-year without reading truth. A tile is eligible when it passes "
     "the NFI freeze's tile_readiness and auxiliary-input audit for both arms, "
-    "its audited spectral year equals the plot-year's Year, the plot pixel lies "
-    "inside every arm's centre crop, and the TESSERA embedding at the plot pixel "
-    "is not all-zero. Candidates are ordered as the freeze orders them: tiles "
-    "of the campaign root first, then tiles carrying the 2016 baseline "
+    "its audited spectral year equals the plot-year's Year, its stored TESSERA "
+    "embedding year (tessera_year) equals the plot-year's Year, so a tile "
+    "without one or with a clamped one is ineligible, the plot pixel lies "
+    "inside every arm's centre crop, and the TESSERA embedding at the plot "
+    "pixel is not all-zero. Candidates are ordered as the freeze orders them: "
+    "tiles of the campaign root first, then tiles carrying the 2016 baseline "
     "(frame_2016_on_bar), then by tile name. "
     "The first eligible tile is chosen. Without one, the first tile that fails "
     "only the crop test is chosen and the plot-year is excluded as outside-tile; "
@@ -238,17 +244,20 @@ def overlaps_any(bbox: Sequence[float], others: np.ndarray) -> bool:
                  & (others[:, 1] < north) & (south < others[:, 3])).any())
 
 
-def failed_checks(*, plot_year: int, tile_year: int | None, in_crop: bool,
-                  tessera_at_plot: bool) -> frozenset[str]:
+def failed_checks(*, plot_year: int, tile_year: int | None, tessera_year: int | None,
+                  in_crop: bool, tessera_at_plot: bool) -> frozenset[str]:
     """The eligibility checks one tile fails for one plot-year.
 
     ``tile_year`` is None when the tile failed its readiness or auxiliary
     audit; nothing else about such a tile is read, so it fails ``AUDIT`` only.
+    ``tessera_year`` is None when the tile stores none; it then fails
+    ``TESSERA_YEAR``.
     """
     if tile_year is None:
         return frozenset({AUDIT})
     return frozenset(name for name, failed in (
-        (YEAR, tile_year != plot_year), (CROP, not in_crop), (TESSERA_GAP, not tessera_at_plot),
+        (YEAR, tile_year != plot_year), (TESSERA_YEAR, tessera_year != plot_year),
+        (CROP, not in_crop), (TESSERA_GAP, not tessera_at_plot),
     ) if failed)
 
 
