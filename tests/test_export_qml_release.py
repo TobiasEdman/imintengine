@@ -440,6 +440,23 @@ def test_release_passes_the_pinned_consumer_with_its_holdout_check(tmp_path, mon
     assert record["counts"]["zero_vectors_verified"] == {"prithvi600m_r2": 0, "tessera_r2": 0}
 
 
+@pytest.mark.parametrize("family, frames", [("tessera", None), ("prithvi", 4)])
+@pytest.mark.parametrize("height, width, size", [(17, 23, 12), (23, 17, 12), (9, 30, 12), (13, 13, 20)])
+def test_centre_crop_is_the_crop_the_real_input_builder_applies(tmp_path, family, frames, height, width, size):
+    """The fake inference copies the crop arithmetic; this pins centre_crop to
+    the real builder run_inference uses for both arms, on odd and non-square tiles."""
+    tile = tmp_path / "t.npz"
+    np.savez(tile, spectral=np.full((24, height, width), 0.1, np.float32),
+             tessera=np.ones((128, height, width), np.float32), year=2020,
+             doy=np.array([280, 150, 180, 210]), easting=500_000.0, northing=6_500_000.0)
+    inputs = INFERENCE._build_inference_inputs(str(tile), "cpu", size, [], family=family, num_frames=frames)
+    try:
+        assert (inputs["y0"], inputs["x0"], inputs["crop_sz"]) == qe.centre_crop(
+            height=height, width=width, size=size)
+    finally:
+        INFERENCE._close_inference_inputs(inputs)
+
+
 def test_sampling_declaration_is_what_sample_feature_does():
     rows, cols = np.array([0, 4, 5]), np.array([5, 2, 0])
     coarse = torch.arange(18, dtype=torch.float32).reshape(1, 2, 3, 3)
