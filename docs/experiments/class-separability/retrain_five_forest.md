@@ -94,3 +94,78 @@ Utvärderingen görs inte här. Att poängsätta f5 mot den frysta NFI-holdouten
 kräver ett nytt amendment, eftersom cellistan i `nfi_amendment.py` är låst
 till main, control och R4, och Tobias klartecken. Contorta-känsligheten
 hör till samma steg. Resultaten hålls privata till publiceringen.
+
+## Prithvi-600M med fem skogsklasser, på klustret ice
+
+**Beslut (Tobias 2026-12-02):** Prithvi-600M tränas på f5-etiketterna, och
+en Prithvi-kontroll med 28 klasser (`prithvi600m_r2`) körs bredvid med samma
+recept, som beslutades för Prithvi 2026-11-11. Körningarna görs på
+H100-noderna i klustret `ice`, i namnrymden `mmm-nlp-group`.
+Foundation-vikterna tas från kopian i `model_cache` där. Att checkpoints och
+träningsloggar kan läsas av mmm-nlp-gruppen godtas, men valideringssiffrorna
+lämnar inte gruppen före publiceringen.
+
+**Datan på ice.** ICE:s H100-noder finns i klustret `ice`, inte i `icekube`.
+Datan som kedjan läser är kopierad till PVC `imint-data` i `mmm-nlp-group`,
+med samma sökvägar under `/cephfs`. Kopian verifierades 2026-12-02 mot
+källan: antal filer och byte per katalog, plus checksummor på ett urval av
+500 tiles. Rung-2-checkpointen `prithvi600m_r2`, provyteindexet och
+frysningens manifest kopierades byte-identiskt och kontrollerades mot sina
+sha256. Foundation-vikterna fanns redan i `model_cache/hf` och stämmer med
+den kända sha256. En H100-smoke av TESSERA f5 gick igenom på ice samma dag.
+
+**Kedjan** är TESSERA f5:s, med Prithvi-600M:
+
+- **Destillationen** (steg 0–6). Rung-2-checkpointen är `prithvi600m_r2`
+  med backbone `prithvi_600m` och utan tessera-nyckel. `same-plots`
+  jämför mot Prithvis egen provytefil. Kohorten är `distill/prithvi600m_r2`,
+  etiketterna skrivs till `distill/prithvi600m_r2_f5` och huvudet till
+  `heads/prithvi600m_r2_f5_head.npz`. Sanningen och steg 1, 3, 4 och 6 är
+  oförändrade.
+- **Träningen** följer Prithvi-receptet från b28-kedjan: batch 2, BF16, 6
+  olåsta lager, 4 ramar och fraktionshuvud. f5 har f5:s preflight utan
+  tessera-nyckeln, 29 klasser och mains klassvikter. Kontrollen har 28
+  klasser på `prithvi600m_r2`. Båda körs på H100 som R4, så profilen
+  skiljer sig inte från R4:s recept. Taket är 16 h; R4 tog 9 h 24 min.
+
+Jobbfilerna ligger i `k8s/im023/prithvi600m_f5/` och pinnar en commit som
+innehåller f5-koden; Prithvi-jobben för b28 pinnar 59bd048, som saknar den.
+
+**Ordning,** varje steg på Tobias klartecken och med `kubectl --context ice
+create --dry-run=server` först: destillation, smoke, sedan f5 och kontroll.
+De två fullkörningarna begär tillsammans hela namnrymdens CPU-kvot (32
+kärnor), som delas med resten av mmm-nlp-gruppen. Före starten kontrolleras
+att kvoten är oanvänd (`kubectl --context ice -n mmm-nlp-group describe
+quota`); annars körs de efter varandra. Utvärderingen hör till ett eget
+tillägg, som för TESSERA f5.
+
+### Goda resultat, förregistrerat innan något Prithvi-resultat finns
+
+**Beslut (Tobias 2026-12-02):** ger Prithvi f5 goda resultat tränas allt om
+med den NFI-förfinade klass 28. Villkoren nedan godkändes av Tobias
+2026-12-02, innan Prithvi f5 och kontrollen hade tränats. Det gäller alla ladder-backbones, den
+publicerade årskartan och det enhetliga schemat (v6). TESSERA är redan
+omtränad som f5. Vad goda resultat betyder bestäms här, innan Prithvi har
+tränats.
+
+Läsningen görs på den frysta NFI-holdouten i ett eget tillägg, med samma
+protokoll som läsning 3 i TESSERA-tillägget: parad blockbootstrap (50
+km-rutor, 10 000 dragningar, seed 20260818), tvåsidigt 95 %-intervall och
+ingen Holm-korrektion. Prithvi f5:s hårda huvud kallas e. Kontrollens hårda
+huvud kallas b och andelsregeln på kontrollens fraktionshuvud c. Alla tre
+villkoren ska gälla:
+
+1. **Barrblandskog:** intervallet för ΔF1 = F1(e) − F1(c) ligger helt över
+   0. Klass 28 är då signifikant bättre än att härleda blandningen ur
+   kontrollens andelar.
+2. **Rena klasser:** för ren tall och för ren gran ligger intervallet för
+   ΔF1 = F1(e) − F1(b) inte helt under 0. Populationen är densamma som i
+   villkor 2 i steg 3: v1:s tall och gran utan de härledda
+   barrblandskogsytorna. En signifikant minskning räknas som en kostnad.
+3. **Helheten:** i frysningens parade rapport, med 28 ihopslagen efter
+   fraktionshuvudet, är Prithvi f5 inte signifikant sämre än kontrollen
+   enligt rapportens eget test.
+
+Valideringsmåtten från träningen ingår inte, eftersom de mäts mot varje
+körnings egna etiketter. Inga villkor ändras efter att resultat har setts.
+Omträningen startar på Tobias klartecken efter läsningen.
