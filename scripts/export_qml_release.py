@@ -33,7 +33,6 @@ inference is ever written.
         --plot-index /data/nfi/nfi_index_v5_2026-10-24.parquet \\
         --checkpoint prithvi600m_r2 <path> <bytes> <sha256> \\
         --checkpoint tessera_r2 <path> <bytes> <sha256> \\
-        --prithvi-source-product <name> <version> \\
         --runtime-manifest /opt/provenance/runtime.json \\
         --source-git-sha <40 hex> --runtime-image <repository@sha256:...> \\
         --out-dir /data/qml/development_release
@@ -74,12 +73,23 @@ from imint.eval.qml_export import (
     SAMPLING, TABLE_SCHEMAS, WIDTHS, centre_crop, feature_schema, feature_table,
     in_centre_crop, publish_artifact, shard_name, write_feature_shards, write_manifest,
 )
+from imint.fetch import CDSE_COLLECTION, COLLECTION as DES_COLLECTION
 from imint.sealed_io import _load_npz_for_inference
 
 REPO = Path(__file__).resolve().parents[1]
 #: The TESSERA product of every chosen tile: the freeze's tile_readiness,
 #: which the plan ran on each, refuses any other ``tessera_source``.
 TESSERA_SOURCE_PRODUCT = MappingProxyType({"name": "geotessera", "version": "0.10.2"})
+#: The Prithvi arm's spectral input. Tiles were fetched from either provider
+#: and none records which; the bytes of each are fixed by tiles.parquet
+#: (owner decision 2026-12-02: declare it mixed).
+PRITHVI_SOURCE_PRODUCT = MappingProxyType({
+    "name": "Copernicus Sentinel-2 MSI L2A",
+    "version": (f"mixed: the provider varies per tile, DES {DES_COLLECTION} or CDSE {CDSE_COLLECTION}; "
+                "the tiles do not record which, and every tile is bound by its sha256 in tiles.parquet"),
+})
+SOURCE_PRODUCTS = MappingProxyType({"prithvi600m_r2": PRITHVI_SOURCE_PRODUCT,
+                                    "tessera_r2": TESSERA_SOURCE_PRODUCT})
 #: Frame years are read from ``_build_coords`` relative to this tile year.
 _ANY_YEAR = 2020
 
@@ -429,8 +439,6 @@ def main(argv: list[str] | None = None) -> dict:
     ap.add_argument("--checkpoint", nargs=4, action="append", required=True,
                     metavar=("ARM", "PATH", "BYTES", "SHA256"),
                     help="once per arm; must equal the arm's frozen R2 cell")
-    ap.add_argument("--prithvi-source-product", nargs=2, required=True, metavar=("NAME", "VERSION"),
-                    help="the Sentinel-2 product the Prithvi arm reads; the repository does not state it")
     ap.add_argument("--runtime-manifest", type=Path, required=True,
                     help="sealed image provenance, normally /opt/provenance/runtime.json")
     ap.add_argument("--source-git-sha", required=True, help="reviewed source SHA baked into the image")
@@ -471,15 +479,13 @@ def main(argv: list[str] | None = None) -> dict:
 
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
     infcmp = _load_inference_comparison()
-    sources = {"prithvi600m_r2": dict(zip(("name", "version"), args.prithvi_source_product, strict=True)),
-               "tessera_r2": dict(TESSERA_SOURCE_PRODUCT)}
     descriptions, features = {}, {}
     for arm in ARMS:
         model, store = load_arm(infcmp, arm, checkpoints[arm], freeze["cells"][arm], aux[arm], device)
         try:
             descriptions[arm] = describe_arm(
                 arm, model, checkpoint=checkpoints[arm], crop=crops[arm], aux_names=aux[arm],
-                source_product=sources[arm], inputs_report_sha256=plan["checkpoint_inputs_sha256"])
+                source_product=SOURCE_PRODUCTS[arm], inputs_report_sha256=plan["checkpoint_inputs_sha256"])
             vectors = extract_arm(arm, infcmp=infcmp, model=model, store=store, device=device,
                                   crop=crops[arm], aux_names=aux[arm], work=work, rows=len(included))
         finally:

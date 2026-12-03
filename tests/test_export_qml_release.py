@@ -155,7 +155,6 @@ def build_release_world(tmp_path: Path, configs: dict | None = None) -> tuple[li
                   "--freeze-dir", str(tmp_path / "freeze"),
                   "--checkpoint-inputs", args[args.index("--checkpoint-inputs") + 1],
                   "--plot-index", args[args.index("--plot-index") + 1], *checkpoints,
-                  "--prithvi-source-product", "synthetic-s2-l2a", "0",
                   "--runtime-manifest", str(tmp_path / "runtime.json"), "--source-git-sha", SOURCE,
                   "--runtime-image", IMAGE, "--device", "cpu"]
 
@@ -220,7 +219,11 @@ def test_release_holds_both_arms_on_the_chosen_tiles(tmp_path, monkeypatch, runt
         "prithvi600m_r2": {**common, "width": 256, "backbone": "prithvi_600m", "modalities": ["s2"],
                            "time_inputs": ["s2 frame 0: Year-1", "s2 frame 1: Year", "s2 frame 2: Year",
                                            "s2 frame 3: Year"],
-                           "source_product": {"name": "synthetic-s2-l2a", "version": "0"},
+                           "source_product": {
+                               "name": "Copernicus Sentinel-2 MSI L2A",
+                               "version": "mixed: the provider varies per tile, DES s2_msi_l2a or CDSE "
+                                          "SENTINEL2_L2A; the tiles do not record which, and every tile "
+                                          "is bound by its sha256 in tiles.parquet"},
                            "auxiliary_channels": ["dem", "height"]},
         "tessera_r2": {**common, "width": 128, "backbone": "tessera_v1", "modalities": ["tessera"],
                        "time_inputs": ["tessera frame 0: Year"],
