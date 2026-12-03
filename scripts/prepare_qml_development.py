@@ -48,6 +48,7 @@ import re
 import sys
 import time
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,7 +77,7 @@ from imint.eval.qml_export import (
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
 CHECKPOINT_INPUT_KEYS = frozenset({"cells", "computed_channels", "nan_nodata_channels"})
-AUDIT_CACHE_SCHEMA = "imint.qml-tile-audit.v2"
+AUDIT_CACHE_SCHEMA = "imint.qml-tile-audit.v3"
 #: Code that decides a tile audit; an edit to any of it invalidates the cache.
 AUDIT_SOURCES = ("scripts/prepare_qml_development.py", "scripts/prepare_nfi_holdout.py",
                  "scripts/build_pinned_plot_set.py", "imint/training/tile_time.py",
@@ -160,6 +161,19 @@ class AuditedTile:
     height: int
     width: int
     has_frame_2016: bool
+    tessera_year: int | None
+
+
+def tessera_year_of(data: Mapping, source: Path) -> int | None:
+    """The year the TESSERA enricher stamped on an open tile's embedding, or
+    None when the tile carries no stamp; a malformed stamp is refused. The
+    plan and the export both read the stamp here."""
+    if "tessera_year" not in data:
+        return None
+    value = data["tessera_year"]
+    if value.shape != () or value.dtype.kind not in "iu":
+        raise ValueError(f"malformed tessera_year: {source}")
+    return int(value)
 
 
 def audit_tile(path: Path, requirements: dict) -> tuple[AuditedTile | None, str]:
@@ -170,7 +184,10 @@ def audit_tile(path: Path, requirements: dict) -> tuple[AuditedTile | None, str]
     _, failures = audit_auxiliary_inputs(path, meta, requirements)
     if failures:
         return None, "auxiliary:" + ",".join(failures)
-    return AuditedTile(meta["year"], meta["height"], meta["width"], frame_2016_on_bar(path)), "passed"
+    with np.load(path, allow_pickle=False) as data:
+        tessera_year = tessera_year_of(data, path)
+    return AuditedTile(meta["year"], meta["height"], meta["width"], frame_2016_on_bar(path),
+                       tessera_year), "passed"
 
 
 def tessera_at(path: Path, pixels: list[tuple[int, int]]) -> list[bool]:
@@ -261,7 +278,8 @@ def audit_record(name: str, path: Path, stat: tuple[int, int, int, int], key: st
             "stat": list(stat), "outcome": outcome,
             "audit": None if audit is None else {"year": audit.year, "height": audit.height,
                                                  "width": audit.width,
-                                                 "has_frame_2016": audit.has_frame_2016},
+                                                 "has_frame_2016": audit.has_frame_2016,
+                                                 "tessera_year": audit.tessera_year},
             "pixels": flags}
 
 
@@ -368,6 +386,7 @@ def main(argv: list[str] | None = None) -> dict:
                 tile_name=name,
                 role=roles[name],
                 failed=failed_checks(plot_year=key[2], tile_year=None if audit is None else audit.year,
+                                     tessera_year=None if audit is None else audit.tessera_year,
                                      in_crop=bool(in_crop[position]),
                                      tessera_at_plot=bool(tessera[position])),
                 # An unaudited tile is never chosen; nothing else about it was read.

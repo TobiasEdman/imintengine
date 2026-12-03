@@ -40,7 +40,9 @@ def volumes(**values):
 
 
 def write_tile(path: Path, *, year: int, west: float, frame_2016: bool = False,
-               tessera_gap: tuple[int, int] | None = None) -> None:
+               tessera_gap: tuple[int, int] | None = None, tessera_lag: int | None = 0) -> None:
+    """``tessera_lag`` is how many years the stamped tessera_year lies before
+    the tile year, as the enricher's clamp leaves it; None stamps none."""
     tessera = np.full((128, SIDE, SIDE), 0.2, np.float32)
     if tessera_gap:
         tessera[:, tessera_gap[0], tessera_gap[1]] = 0
@@ -55,6 +57,8 @@ def write_tile(path: Path, *, year: int, west: float, frame_2016: bool = False,
         doy=np.array([280, 150, 180, 210]),
         bbox_3006=np.array([west, SOUTH, west + SIDE * 10, SOUTH + SIDE * 10]),
         dem=np.ones((SIDE, SIDE), np.float32), height=height)
+    if tessera_lag is not None:
+        data["tessera_year"] = np.int32(year - tessera_lag)
     if frame_2016:
         data.update(has_frame_2016=1, frame_2016=np.ones((6, SIDE, SIDE), np.float32),
                     s1_vv_vh_2016=np.ones((2, SIDE, SIDE), np.float32))
@@ -177,6 +181,36 @@ def test_plan_ledgers_follow_the_selection_rule(tmp_path):
     assert tiles.to_dict("list") == {
         "tile_name": ["a_2020", "d_2020", "e_2020"], "Year": [2020] * 3,
         "sha256": [sha256_file(tmp_path / "cohort" / f"{n}.npz") for n in ("a_2020", "d_2020", "e_2020")]}
+
+
+def test_a_clamped_or_missing_tessera_year_makes_a_tile_ineligible(tmp_path):
+    args = build_world(tmp_path)
+    cohort = tmp_path / "cohort"
+    write_tile(cohort / "f_2025.npz", year=2025, west=WEST, tessera_lag=1)      # clamped 2025 -> 2024
+    write_tile(cohort / "g_2025.npz", year=2025, west=WEST, tessera_lag=None)   # no stamp
+    write_tile(cohort / "k_2025.npz", year=2025, west=WEST)
+    index = Path(args[args.index("--plot-index") + 1])
+    frame = pd.read_parquet(index)
+    template = frame[(frame.TractID == 1) & (frame.PlotID == 1)]
+    added = [template.assign(TractID=8, PlotID=plot, Year=2025, tile_name=tile,
+                             tile_path=str(cohort / f"{tile}.npz"))
+             for plot, tiles in ((1, ("f_2025", "g_2025")), (2, ("f_2025", "k_2025"))) for tile in tiles]
+    pd.concat([frame, *added]).to_parquet(index, index=False)
+    args[args.index("--plot-index-sha256") + 1] = sha256_file(index)
+    prep.main(args + ["--out-dir", str(tmp_path / "plan")])
+    chosen = keyed(table(tmp_path / "plan", "observations"), "tile_name")
+    reasons = keyed(table(tmp_path / "plan", "exclusions"), "reason")
+    assert chosen[(8, 1, 2025)] == "" and reasons[(8, 1, 2025)] == "no-eligible-tile"
+    assert chosen[(8, 2, 2025)] == "k_2025" and (8, 2, 2025) not in reasons
+
+
+@pytest.mark.parametrize("stamp", [np.float32(2025.0), np.array([2025, 2025]), np.str_("2025")])
+def test_a_malformed_tessera_year_is_refused(tmp_path, stamp):
+    tile = tmp_path / "t.npz"
+    write_tile(tile, year=2025, west=WEST)
+    rewrite_tile(tile, tessera_year=stamp)
+    with np.load(tile) as data, pytest.raises(ValueError, match="malformed tessera_year"):
+        prep.tessera_year_of(data, tile)
 
 
 def test_holdout_and_teacher_plot_years_are_never_planned(tmp_path):
@@ -463,17 +497,23 @@ def test_feature_extraction_still_refuses_every_partition_but_distill(tmp_path, 
     assert stopped.value.code == 2
 
 
-def contract_constants(tables, reasons, extent, canonical_id, max_parquet, max_decoded) -> dict:
-    """The constants both sides must share, in a JSON-comparable form."""
-    return {"tables": {name: [[f.name, str(f.type), f.nullable] for f in schema]
-                       for name, schema in tables.items()},
+def contract_constants(tables, reasons, extent, canonical_id, max_parquet, max_decoded,
+                       widths, features, validity, max_json) -> dict:
+    """The constants both sides must share, in a JSON-comparable form.
+    ``features`` maps a width to the feature schema of that width."""
+    def columns(schema):
+        return [[f.name, str(f.type), f.nullable] for f in schema]
+    return {"tables": {name: columns(schema) for name, schema in tables.items()},
             "reasons": dict(reasons), "extent": {axis: list(box) for axis, box in extent.items()},
             "canonical_id": canonical_id, "max_parquet_bytes": max_parquet,
-            "max_decoded_table_bytes": max_decoded}
+            "max_decoded_table_bytes": max_decoded, "widths": dict(sorted(widths.items())),
+            "features": {width: columns(features(width)) for width in sorted(set(widths.values()))},
+            "validity": validity, "max_json_bytes": max_json}
 
 
 PRODUCER_CONSTANTS = contract_constants(qe.TABLE_SCHEMAS, qe.REASONS, qe.EXTENT, qe.CANONICAL_ID.pattern,
-                                        qe.MAX_ARTIFACT_BYTES, qe.MAX_ARTIFACT_BYTES)
+                                        qe.MAX_ARTIFACT_BYTES, qe.MAX_ARTIFACT_BYTES, qe.WIDTHS,
+                                        qe.feature_schema, qe.VALID, qe.MAX_MANIFEST_BYTES)
 CONSUMER_CHECK = r"""
 import json, sys
 from pathlib import Path
@@ -483,8 +523,10 @@ from qml_eo.imports import check_export
 assert Path(qml_eo.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve()), qml_eo.__file__
 """ + inspect.getsource(contract_constants) + r"""
 consumer = contract_constants(imports.TABLES, imports.REASONS, imports.EXTENT, imports.CANONICAL_ID.pattern,
-                              artifacts.MAX_PARQUET_BYTES, bundles.MAX_DECODED_TABLE_BYTES)
-assert consumer == json.loads(sys.argv[5]), consumer
+                              artifacts.MAX_PARQUET_BYTES, bundles.MAX_DECODED_TABLE_BYTES,
+                              bundles.REPRESENTATIONS, imports._features, imports.VALIDITY[0],
+                              artifacts.MAX_JSON_BYTES)
+assert json.loads(json.dumps(consumer)) == json.loads(sys.argv[5]), consumer
 record = check_export(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
 print(json.dumps({"counts": record["counts"], "holdout_check": record["holdout_check"]}))
 """
@@ -531,7 +573,10 @@ def synthetic_release(plan_dir: Path, release: Path) -> None:
     (release / "manifest.json").write_text(json.dumps(manifest))
 
 
-def test_plan_tables_pass_the_pinned_consumer(tmp_path):
+def pinned_consumer_check(tmp_path: Path, release: Path, args: list[str]) -> dict:
+    """qml-eo's own check of ``release`` at the pinned revision, including the
+    frozen-holdout check against the freeze ``args`` names; the import record's
+    counts and holdout check. Skips without a qml-eo checkout."""
     repo = os.environ.get("QML_EO_REPO")
     if not repo:
         pytest.skip("set QML_EO_REPO to a qml-eo-experiment checkout to run the pinned consumer's check")
@@ -542,18 +587,23 @@ def test_plan_tables_pass_the_pinned_consumer(tmp_path):
         pytest.skip(f"qml-eo at {qe.CONSUMER['revision']} or its interpreter is unavailable")
     with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
         tar.extractall(tmp_path / "consumer", filter="data")
-    args = build_world(tmp_path)
-    plan_dir = tmp_path / "plan"
-    prep.main(args + ["--out-dir", str(plan_dir)])
-    synthetic_release(plan_dir, tmp_path / "release")
-    freeze = [str(tmp_path / "freeze" / "manifest.json"), args[args.index("--freeze-manifest-sha256") + 1]]
+    freeze_dir = Path(args[args.index("--freeze-dir") + 1])
+    freeze = [str(freeze_dir / "manifest.json"), args[args.index("--freeze-manifest-sha256") + 1]]
     checked = subprocess.run(
-        [python, "-c", CONSUMER_CHECK, str(tmp_path / "consumer" / "src"), str(tmp_path / "release"), *freeze,
+        [python, "-c", CONSUMER_CHECK, str(tmp_path / "consumer" / "src"), str(release), *freeze,
          json.dumps(PRODUCER_CONSTANTS)],
         capture_output=True, text=True, env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1",
                                               "PYTHONPATH": str(tmp_path / "consumer" / "src")})
     assert checked.returncode == 0, checked.stderr
-    record = json.loads(checked.stdout)
+    return json.loads(checked.stdout)
+
+
+def test_plan_tables_pass_the_pinned_consumer(tmp_path):
+    args = build_world(tmp_path)
+    plan_dir = tmp_path / "plan"
+    prep.main(args + ["--out-dir", str(plan_dir)])
+    synthetic_release(plan_dir, tmp_path / "release")
+    record = pinned_consumer_check(tmp_path, tmp_path / "release", args)
     assert record["holdout_check"]["result"] == "plans no frozen holdout plot-year"
     assert record["holdout_check"]["frozen_plot_years"] == 1
     counts = record["counts"]

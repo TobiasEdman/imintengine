@@ -1,12 +1,13 @@
-"""The producer side of the QML experiment's export contract, before inference.
+"""The producer side of the QML experiment's export contract.
 
 TobiasEdman/qml-eo-experiment imports ImintEngine releases and validates them
 against ``qml-eo.producer-export.v1`` (``src/qml_eo/schemas/producer-export.json``
 and ``src/qml_eo/imports.py`` at ``CONSUMER["revision"]``). This module holds
-that contract's producer-side constants, the four ledger tables' exact Arrow
-schemas, the truth rule, the tile choice and a create-only writer.
-``scripts/prepare_qml_development.py`` reads tiles and NFI data and feeds the
-pure functions here; nothing in this module opens a tile or an NFI file.
+that contract's producer-side constants, the exact Arrow schemas of the four
+ledger tables and of the feature shards, the truth rule, the tile choice and
+create-only writers. ``scripts/prepare_qml_development.py`` plans a release
+and ``scripts/export_qml_release.py`` runs its inference; both feed the pure
+functions here, and nothing in this module opens a tile, an NFI file or a model.
 
 Two invariants are structural. The tile choice sees only what was learned
 from tiles, never truth: ``Candidate`` has no truth field and ``plan_tables``
@@ -47,11 +48,29 @@ PLAN_SCHEMA = "imint.qml-development-plan.v1"
 PLAN_FILE = "plan.json"
 COORDINATES = MappingProxyType({"crs": "EPSG:3006", "reference": "plot"})
 
-#: The contract's representations; each is the frozen NFI cell of that name.
-ARMS = ("prithvi600m_r2", "tessera_r2")
+#: The producer's own repository, as its clone URL names it.
+PRODUCER_REPOSITORY = "TobiasEdman/imintengine"
+
+#: The contract's representations and their feature widths (consumer
+#: ``bundles.REPRESENTATIONS``); each is the frozen NFI cell of that name.
+WIDTHS = MappingProxyType({"prithvi600m_r2": 256, "tessera_r2": 128})
+ARMS = tuple(WIDTHS)
+#: Each arm's rung on the ladder: both are the frozen R2 cells.
+RUNGS = MappingProxyType({"prithvi600m_r2": 2, "tessera_r2": 2})
+#: Both arms are the input of the final class projection, hooked as the
+#: sealed ``extract_plot_features`` hooks it (owner decision 2026-12-02).
+FEATURE_KIND = "classifier-input-hook"
+AUXILIARY_SOURCE = "checkpoint-config"
 #: Where an arm's crop sits: ``run_inference`` takes ``min(img_size, h, w)``
 #: pixels from ``((h - size) // 2, (w - size) // 2)``.
 CROP_PLACEMENT = "centre"
+#: How ``extract_plot_features._sample_feature`` brings a hooked map onto the
+#: crop's pixel grid. Resizing a map that already has the crop's size this way
+#: is the identity, so the declaration holds for both arms.
+SAMPLING = MappingProxyType({"interpolation": "bilinear", "align_corners": True})
+#: The only validity a release writes: an all-zero or non-finite vector fails
+#: the run instead of being marked zero-verified (owner decision 2026-12-02).
+VALID = "valid"
 
 #: The contract's fixed exclusion reasons and the stage that decides each
 #: (consumer ``imports.REASONS``). This producer writes only planned ones;
@@ -76,15 +95,21 @@ PRECEDENCE = (*CHOICE_REASONS, "invalid-truth")
 CAMPAIGN_ROLE = "campaign"
 #: Checks a candidate tile must pass to be eligible for a plot-year.
 AUDIT, YEAR, CROP, TESSERA_GAP = "audit", "year", "crop", "tessera-gap"
+#: The tile's stored ``tessera_year`` must be the plot-year's Year: the
+#: TESSERA enricher clamps a year it lacks to the nearest it has, and that
+#: embedding describes another season (owner decision 2026-12-02).
+TESSERA_YEAR = "tessera-year"
 
 SELECTION_RULE = (
     "One tile per plot-year, chosen before inference from the plot index rows "
     "of that plot-year without reading truth. A tile is eligible when it passes "
     "the NFI freeze's tile_readiness and auxiliary-input audit for both arms, "
-    "its audited spectral year equals the plot-year's Year, the plot pixel lies "
-    "inside every arm's centre crop, and the TESSERA embedding at the plot pixel "
-    "is not all-zero. Candidates are ordered as the freeze orders them: tiles "
-    "of the campaign root first, then tiles carrying the 2016 baseline "
+    "its audited spectral year equals the plot-year's Year, its stored TESSERA "
+    "embedding year (tessera_year) equals the plot-year's Year, so a tile "
+    "without one or with a clamped one is ineligible, the plot pixel lies "
+    "inside every arm's centre crop, and the TESSERA embedding at the plot "
+    "pixel is not all-zero. Candidates are ordered as the freeze orders them: "
+    "tiles of the campaign root first, then tiles carrying the 2016 baseline "
     "(frame_2016_on_bar), then by tile name. "
     "The first eligible tile is chosen. Without one, the first tile that fails "
     "only the crop test is chosen and the plot-year is excluded as outside-tile; "
@@ -139,9 +164,15 @@ TABLE_SCHEMAS = MappingProxyType({
                         ("treeless_verified", pa.bool_()), ("class_id", pa.int8())]),
 })
 FILE_NAMES = MappingProxyType({name: f"{name}.parquet" for name in TABLE_SCHEMAS})
+MANIFEST_FILE = "manifest.json"
 #: The consumer's bound on an artifact's bytes and on its decoded size
 #: (``artifacts.MAX_PARQUET_BYTES``, ``bundles.MAX_DECODED_TABLE_BYTES``).
 MAX_ARTIFACT_BYTES = 67_108_864
+#: The consumer's bound on manifest.json (``artifacts.MAX_JSON_BYTES``).
+MAX_MANIFEST_BYTES = 1_048_576
+#: Shards are numbered ``000`` upward; the consumer's file name pattern
+#: allows three digits.
+MAX_SHARDS = 1000
 PARQUET_COMPRESSION = "zstd"
 #: Encodings the consumer can bound for a string column, less dictionaries.
 PLAIN_STRING_ENCODINGS = frozenset({"PLAIN", "RLE", "BIT_PACKED"})
@@ -193,11 +224,16 @@ def plot_truth(row: Mapping[str, object], classify: ForestClassifier) -> Truth |
 # ── Tile choice ──────────────────────────────────────────────────────────
 
 
+def centre_crop(*, height: int, width: int, size: int) -> tuple[int, int, int]:
+    """``run_inference``'s centre crop of a tile: its top, left and side."""
+    side = min(size, height, width)
+    return (height - side) // 2, (width - side) // 2, side
+
+
 def in_centre_crop(row: int, col: int, *, height: int, width: int, size: int) -> bool:
     """Whether a tile pixel survives ``run_inference``'s centre crop."""
-    crop = min(size, height, width)
-    top, left = (height - crop) // 2, (width - crop) // 2
-    return top <= row < top + crop and left <= col < left + crop
+    top, left, side = centre_crop(height=height, width=width, size=size)
+    return top <= row < top + side and left <= col < left + side
 
 
 def overlaps_any(bbox: Sequence[float], others: np.ndarray) -> bool:
@@ -210,17 +246,20 @@ def overlaps_any(bbox: Sequence[float], others: np.ndarray) -> bool:
                  & (others[:, 1] < north) & (south < others[:, 3])).any())
 
 
-def failed_checks(*, plot_year: int, tile_year: int | None, in_crop: bool,
-                  tessera_at_plot: bool) -> frozenset[str]:
+def failed_checks(*, plot_year: int, tile_year: int | None, tessera_year: int | None,
+                  in_crop: bool, tessera_at_plot: bool) -> frozenset[str]:
     """The eligibility checks one tile fails for one plot-year.
 
     ``tile_year`` is None when the tile failed its readiness or auxiliary
     audit; nothing else about such a tile is read, so it fails ``AUDIT`` only.
+    ``tessera_year`` is None when the tile stores none; it then fails
+    ``TESSERA_YEAR``.
     """
     if tile_year is None:
         return frozenset({AUDIT})
     return frozenset(name for name, failed in (
-        (YEAR, tile_year != plot_year), (CROP, not in_crop), (TESSERA_GAP, not tessera_at_plot),
+        (YEAR, tile_year != plot_year), (TESSERA_YEAR, tessera_year != plot_year),
+        (CROP, not in_crop), (TESSERA_GAP, not tessera_at_plot),
     ) if failed)
 
 
@@ -341,6 +380,42 @@ def plan_tables(choices: Mapping[PlotYear, Choice], truths: Mapping[PlotYear, Tr
             for name, schema in TABLE_SCHEMAS.items()}
 
 
+# ── Features ─────────────────────────────────────────────────────────────
+
+
+def feature_schema(width: int) -> pa.Schema:
+    """A feature shard's columns (consumer ``imports._features``)."""
+    return pa.schema([*KEY, ("tile_name", pa.string()), ("validity", pa.string()),
+                      *((f"f{i:03d}", pa.float32()) for i in range(width))])
+
+
+def valid_vectors(vectors: np.ndarray) -> bool:
+    """Whether every row of ``vectors`` may be written ``VALID``: a 2-D
+    float32 matrix, finite, with a nonzero component in every row."""
+    return (vectors.ndim == 2 and vectors.dtype == np.float32
+            and bool(np.isfinite(vectors).all()) and bool(vectors.any(axis=1).all()))
+
+
+def feature_table(keys: Sequence[tuple[str, str, int]], tiles: Sequence[str],
+                  vectors: np.ndarray) -> pa.Table:
+    """One arm's features, a row per plot-year in ``keys`` order; every row
+    is written ``VALID``, so ``vectors`` must pass ``valid_vectors``."""
+    if not keys or vectors.ndim != 2 or vectors.shape[0] != len(keys) or len(tiles) != len(keys):
+        raise ValueError("features need one vector and one tile per plot-year")
+    if not valid_vectors(vectors):
+        raise ValueError("features must be finite float32 vectors, none of them all zero")
+    columns = {"TractID": [k[0] for k in keys], "PlotID": [k[1] for k in keys],
+               "Year": [k[2] for k in keys], "tile_name": list(tiles), "validity": [VALID] * len(keys),
+               **{f"f{i:03d}": column for i, column in enumerate(np.ascontiguousarray(vectors.T))}}
+    return pa.Table.from_pydict(columns, schema=feature_schema(vectors.shape[1]))
+
+
+def shard_name(arm: str, number: int) -> str:
+    if arm not in WIDTHS or not 0 <= number < MAX_SHARDS:
+        raise ValueError(f"no shard {number} of {arm!r} in the contract")
+    return f"{arm}-{number:03d}.parquet"
+
+
 # ── Create-only publication ──────────────────────────────────────────────
 
 
@@ -376,28 +451,94 @@ def publish_create_only(path: Path, data: bytes) -> None:
         os.fsync(stream.fileno())
 
 
-def write_table(directory: Path, name: str, table: pa.Table) -> dict[str, object]:
-    """Publish one contract table create-only; return its artifact record."""
-    schema = TABLE_SCHEMAS[name]
+def _check_contents(table: pa.Table, schema: pa.Schema, label: str) -> None:
     if not table.schema.equals(schema, check_metadata=False):
-        raise ValueError(f"{name}: schema differs from the contract")
+        raise ValueError(f"{label}: schema differs from the contract")
     if any(column.null_count for column in table.columns):
-        raise ValueError(f"{name}: null value")
+        raise ValueError(f"{label}: null value")
+
+
+def _encode(table: pa.Table, schema: pa.Schema) -> tuple[bytes, int]:
+    """The Parquet bytes of ``table`` and the larger of their size and the
+    consumer's decoded bound of them."""
     sink = pa.BufferOutputStream()
     pq.write_table(table, sink, compression=PARQUET_COMPRESSION, use_dictionary=False)
     data = sink.getvalue().to_pybytes()
-    parquet = pq.ParquetFile(pa.BufferReader(data))
-    if len(data) > MAX_ARTIFACT_BYTES or decoded_bound(parquet, schema) > MAX_ARTIFACT_BYTES:
-        raise ValueError(f"{name}: exceeds the consumer's {MAX_ARTIFACT_BYTES}-byte bound")
-    if not parquet.read(use_threads=False).equals(table):
-        raise ValueError(f"{name}: written table does not read back identically")
-    path = directory / FILE_NAMES[name]
-    publish_create_only(path, data)
-    return {"path": path.name, "bytes": len(data),
-            "sha256": hashlib.sha256(data).hexdigest(), "rows": table.num_rows}
+    return data, max(len(data), decoded_bound(pq.ParquetFile(pa.BufferReader(data)), schema))
+
+
+def _check_round_trip(data: bytes, table: pa.Table, label: str) -> None:
+    if not pq.ParquetFile(pa.BufferReader(data)).read(use_threads=False).equals(table):
+        raise ValueError(f"{label}: written table does not read back identically")
+
+
+def encode_table(table: pa.Table, schema: pa.Schema, label: str) -> bytes:
+    """One artifact's bytes, within the consumer's bound."""
+    _check_contents(table, schema, label)
+    data, size = _encode(table, schema)
+    if size > MAX_ARTIFACT_BYTES:
+        raise ValueError(f"{label}: exceeds the consumer's {MAX_ARTIFACT_BYTES}-byte bound")
+    _check_round_trip(data, table, label)
+    return data
+
+
+def encode_shards(table: pa.Table, schema: pa.Schema, label: str) -> list[tuple[int, bytes]]:
+    """``table`` cut into contiguous, near-equal slices, each within the
+    consumer's bound; returns each slice's row count and bytes, in order."""
+    _check_contents(table, schema, label)
+    rows, parts = table.num_rows, 1
+    if not rows:
+        raise ValueError(f"{label}: no rows to shard")
+    while True:
+        step = -(-rows // parts)
+        slices = [table.slice(start, step) for start in range(0, rows, step)]
+        encoded = [_encode(piece, schema) for piece in slices]
+        worst = max(size for _, size in encoded)
+        if worst <= MAX_ARTIFACT_BYTES:
+            break
+        if step == 1:
+            raise ValueError(f"{label}: one row exceeds the consumer's {MAX_ARTIFACT_BYTES}-byte bound")
+        parts = max(parts + 1, -(-parts * worst // MAX_ARTIFACT_BYTES))
+    if len(slices) > MAX_SHARDS:
+        raise ValueError(f"{label}: needs more than {MAX_SHARDS} shards")
+    for piece, (data, _) in zip(slices, encoded, strict=True):
+        _check_round_trip(data, piece, label)
+    return [(piece.num_rows, data) for piece, (data, _) in zip(slices, encoded, strict=True)]
+
+
+def publish_artifact(directory: Path, file_name: str, data: bytes, rows: int) -> dict[str, object]:
+    """Publish artifact bytes create-only; return the manifest's record of them."""
+    publish_create_only(directory / file_name, data)
+    return {"path": file_name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "rows": rows}
+
+
+def write_table(directory: Path, name: str, table: pa.Table) -> dict[str, object]:
+    """Publish one contract table create-only; return its artifact record."""
+    return publish_artifact(directory, FILE_NAMES[name], encode_table(table, TABLE_SCHEMAS[name], name),
+                            table.num_rows)
+
+
+def write_feature_shards(directory: Path, arm: str, table: pa.Table) -> list[dict[str, object]]:
+    """Publish one arm's features as shards ``<arm>-000.parquet`` upward."""
+    shards = encode_shards(table, feature_schema(WIDTHS[arm]), arm)
+    return [publish_artifact(directory, shard_name(arm, number), data, rows)
+            for number, (rows, data) in enumerate(shards)]
+
+
+def json_bytes(value: object) -> bytes:
+    """A JSON document as published; NaN and infinity are refused."""
+    return (json.dumps(value, indent=2, sort_keys=True, allow_nan=False, ensure_ascii=False)
+            + "\n").encode("utf-8")
 
 
 def write_json(path: Path, value: object) -> None:
-    """Publish a JSON document create-only; NaN and infinity are refused."""
-    publish_create_only(path, (json.dumps(value, indent=2, sort_keys=True, allow_nan=False,
-                                          ensure_ascii=False) + "\n").encode("utf-8"))
+    """Publish a JSON document create-only."""
+    publish_create_only(path, json_bytes(value))
+
+
+def write_manifest(directory: Path, manifest: Mapping[str, object]) -> None:
+    """Publish a release's manifest.json create-only, within the consumer's bound."""
+    data = json_bytes(manifest)
+    if len(data) > MAX_MANIFEST_BYTES:
+        raise ValueError(f"manifest exceeds the consumer's {MAX_MANIFEST_BYTES}-byte bound")
+    publish_create_only(directory / MANIFEST_FILE, data)
