@@ -22,9 +22,9 @@ identity, the hook on the input of the final class projection and
 plot-years. Its hooked map is sampled at each plot pixel inside the arm's
 centre crop. Each tile's vectors go to ``--feature-cache`` as soon as they
 exist, one create-only record per arm and tile. A record is reused only when
-its whole key matches: the arm, the checkpoint and tile SHA-256, the exact
-plot pixels, and a digest of the code and crop declaration that produce it.
-The release is assembled from the cache alone.
+its whole key matches: the verified source tree and image, the device type,
+the arm, the checkpoint and tile SHA-256, the exact plot pixels and the crop
+declaration. The release is assembled from the cache alone.
 
 A failed tile, a missing hook, or a non-finite or all-zero vector fails the
 run before the release directory exists (owner decision 2026-12-02). Fix the
@@ -74,7 +74,6 @@ from prepare_qml_development import (
 from imint.crop_distill_runtime import snapshot_tree, tree_payload_sha256, verify_runtime
 from imint.eval.fieldtruth import (
     NFI_KEY, load_frozen_holdout, observation_keys, read_verified_parquet, require_columns,
-    sha256_file,
 )
 from imint.eval.qml_export import (
     ARMS, AUXILIARY_SOURCE, CONSUMER, CROP_PLACEMENT, FEATURE_KIND, FILE_NAMES,
@@ -101,15 +100,7 @@ SOURCE_PRODUCTS = MappingProxyType({"prithvi600m_r2": PRITHVI_SOURCE_PRODUCT,
                                     "tessera_r2": TESSERA_SOURCE_PRODUCT})
 #: Frame years are read from ``_build_coords`` relative to this tile year.
 _ANY_YEAR = 2020
-FEATURE_CACHE_SCHEMA = "imint.qml-feature-cache.v1"
-#: Code that can change a hooked vector: these files and every model
-#: definition and configuration below the trees. An edit to any of it
-#: makes every feature record stale.
-FEATURE_SOURCES = ("scripts/export_qml_release.py", "scripts/extract_plot_features.py",
-                   "scripts/inference_comparison.py", "imint/eval/qml_export.py", "imint/sealed_io.py",
-                   "imint/training/unified_dataset.py")
-FEATURE_SOURCE_TREES = ("imint/fm",)
-FEATURE_SOURCE_PATTERNS = ("*.py", "*.json")
+FEATURE_CACHE_SCHEMA = "imint.qml-feature-cache.v2"
 
 Key = tuple[str, str, int]
 
@@ -177,8 +168,8 @@ def freeze_packages(data: bytes) -> dict[str, str]:
     return packages
 
 
-def producer_identity(runtime_manifest: Path, source_git_sha: str, image_ref: str) -> dict:
-    """The manifest's producer block, from the image's verified runtime manifest.
+def producer_identity(runtime_manifest: Path, source_git_sha: str, image_ref: str) -> tuple[dict, dict]:
+    """The manifest's producer block and the verified runtime it comes from.
 
     As ``prepare_nfi_holdout.preparation_runtime``, but inference runs under
     the model environment, so its interpreter must be this one and its
@@ -193,7 +184,7 @@ def producer_identity(runtime_manifest: Path, source_git_sha: str, image_ref: st
     if hashlib.sha256(freeze).hexdigest() != environment["pip_freeze"]["sha256"]:
         raise ValueError("the model environment's pip freeze changed after verification")
     return {"repository": PRODUCER_REPOSITORY, "revision": runtime["source"]["git_sha"],
-            "image": runtime["image"]["ref"], "packages": freeze_packages(freeze)}
+            "image": runtime["image"]["ref"], "packages": freeze_packages(freeze)}, runtime
 
 
 # ── Work ─────────────────────────────────────────────────────────────────
@@ -384,13 +375,12 @@ def describe_arm(arm: str, model, *, checkpoint: Mapping, crop: int, aux_names: 
     }
 
 
-def feature_code_sha256() -> str:
-    """Digest of every source in FEATURE_SOURCES and FEATURE_SOURCE_TREES."""
-    files = [REPO / name for name in FEATURE_SOURCES] + sorted(
-        path for tree in FEATURE_SOURCE_TREES for pattern in FEATURE_SOURCE_PATTERNS
-        for path in (REPO / tree).rglob(pattern))
-    digests = {path.relative_to(REPO).as_posix(): sha256_file(path) for path in files}
-    return hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
+def cache_environment(runtime: Mapping, device) -> dict[str, str]:
+    """What produced a vector besides its checkpoint and tile: the verified
+    source tree, which any repository edit changes, the image with its
+    packages, and the device type."""
+    return {"source_payload_sha256": runtime["source"]["payload_sha256"],
+            "image_digest": runtime["image"]["digest"], "device": device.type}
 
 
 def canonical(value: object) -> bytes:
@@ -407,13 +397,14 @@ class FeatureCache:
     """Per-tile feature records shared across runs: one create-only .npz per
     key, named by the key's digest and repeating the key in full."""
 
-    def __init__(self, directory: Path, code_sha256: str) -> None:
+    def __init__(self, directory: Path, environment: Mapping[str, str]) -> None:
         directory.mkdir(parents=True, exist_ok=True)
-        self._directory, self._code_sha256 = directory, code_sha256
+        self._directory, self._environment = directory, dict(environment)
 
     def key(self, arm: str, checkpoint_sha256: str, tile: TileWork, crop: int) -> dict:
-        return {"schema": FEATURE_CACHE_SCHEMA, "arm": arm, "checkpoint_sha256": checkpoint_sha256,
-                "tile_sha256": tile.sha256, "pixels": tile.pixels.tolist(), "code_sha256": self._code_sha256,
+        return {"schema": FEATURE_CACHE_SCHEMA, "environment": self._environment, "arm": arm,
+                "checkpoint_sha256": checkpoint_sha256, "tile_sha256": tile.sha256,
+                "pixels": tile.pixels.tolist(),
                 "crop": {"size_px": crop, "placement": CROP_PLACEMENT, **SAMPLING}}
 
     def _path(self, key: dict) -> Path:
@@ -561,7 +552,7 @@ def main(argv: list[str] | None = None) -> dict:
     if args.out_dir.exists():
         raise SystemExit(f"refusing to reuse {args.out_dir}")
 
-    producer = producer_identity(args.runtime_manifest, args.source_git_sha, args.runtime_image)
+    producer, runtime = producer_identity(args.runtime_manifest, args.source_git_sha, args.runtime_image)
     plan, contents, tables = load_plan(args.plan_dir, args.plan_sha256)
     holdout, freeze = load_frozen_holdout(args.freeze_dir / "manifest.json",
                                           plan["holdout"]["freeze_manifest_sha256"])
@@ -591,7 +582,7 @@ def main(argv: list[str] | None = None) -> dict:
 
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
     infcmp = _load_inference_comparison()
-    cache = FeatureCache(args.feature_cache, feature_code_sha256())
+    cache = FeatureCache(args.feature_cache, cache_environment(runtime, device))
     descriptions = {}
     for arm in ARMS:
         model, store = load_arm(infcmp, arm, checkpoints[arm], freeze["cells"][arm], aux[arm], device)

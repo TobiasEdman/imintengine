@@ -38,6 +38,7 @@ INFERENCE = epf._load_inference_comparison()
 BACKBONES = {"prithvi600m_r2": "prithvi_600m", "tessera_r2": "tessera_v1"}
 FRAMES = {"prithvi600m_r2": 4, "tessera_r2": 1}
 IMAGE = "registry.invalid/imint@sha256:" + "b" * 64
+ENVIRONMENT = {"source_payload_sha256": "c" * 64, "image_digest": "b" * 64, "device": "cpu"}
 SOURCE = "a" * 40
 #: The included plot-years of the planned world and their chosen tile.
 INCLUDED = {("1", "1", 2020): "a_2020", ("1", "2", 2020): "a_2020", ("4", "1", 2020): "e_2020",
@@ -165,7 +166,7 @@ def runtime(tmp_path, monkeypatch) -> dict:
     """What verify_runtime returns in a sealed image, for this interpreter."""
     freeze = tmp_path / "model-pip-freeze.txt"
     freeze.write_text("numpy==2.2.6\ntorch @ https://download.invalid/torch-2.10.0.whl\n")
-    record = {"image": {"ref": IMAGE}, "source": {"git_sha": SOURCE, "payload_sha256": "c" * 64},
+    record = {"image": {"ref": IMAGE, "digest": "b" * 64}, "source": {"git_sha": SOURCE, "payload_sha256": "c" * 64},
               "environments": {"model": {"python": {"path": sys.executable},
                                          "pip_freeze": {"path": str(freeze), "sha256": sha256_file(freeze)}}}}
 
@@ -174,7 +175,7 @@ def runtime(tmp_path, monkeypatch) -> dict:
         return record
     monkeypatch.setattr(export, "verify_runtime", verify)
     monkeypatch.setattr(export, "snapshot_tree", lambda root: [{"path": str(root)}])
-    monkeypatch.setattr(export, "tree_payload_sha256", lambda entries: "c" * 64)
+    monkeypatch.setattr(export, "tree_payload_sha256", lambda entries: record["source"]["payload_sha256"])
     return record
 
 
@@ -293,8 +294,23 @@ def test_a_rerun_after_a_failure_reuses_the_tiles_already_cached(tmp_path, monke
             feature_rows(tmp_path / "rerun", rerun["representations"][arm]))
 
 
+def test_a_new_source_tree_image_or_device_recomputes_every_record(tmp_path, monkeypatch, runtime):
+    _, args = build_release_world(tmp_path)
+    every = [(BACKBONES[arm], tile, tuple(AUX[arm])) for arm in qe.ARMS for tile in ("a_2020", "e_2020")]
+    assert run_export(monkeypatch, args, tmp_path / "first")[1].forwarded == every
+    assert run_export(monkeypatch, args, tmp_path / "same")[1].forwarded == []
+    runtime["source"]["payload_sha256"] = "e" * 64          # any edit to the verified tree
+    assert run_export(monkeypatch, args, tmp_path / "tree")[1].forwarded == every
+    runtime["image"]["digest"] = "f" * 64                    # another image, so other packages
+    assert run_export(monkeypatch, args, tmp_path / "image")[1].forwarded == every
+    on_meta = list(args)
+    on_meta[on_meta.index("--device") + 1] = "meta"
+    assert run_export(monkeypatch, on_meta, tmp_path / "device")[1].forwarded == every
+    assert run_export(monkeypatch, on_meta, tmp_path / "device_again")[1].forwarded == []
+
+
 def cached_tile(tmp_path: Path) -> tuple[export.FeatureCache, export.TileWork, np.ndarray]:
-    cache = export.FeatureCache(tmp_path / "cache", "c" * 64)
+    cache = export.FeatureCache(tmp_path / "cache", ENVIRONMENT)
     tile = export.TileWork("t", tmp_path / "t.npz", "a" * 64, 1, SIDE, SIDE,
                            np.array([[5, 5], [6, 7]]), np.array([0, 1]))
     vectors = np.random.default_rng(0).uniform(0.5, 1.0, (2, 128)).astype(np.float32)
@@ -312,7 +328,8 @@ def test_a_cached_record_is_reused_only_under_its_exact_key(tmp_path):
         "pixels": cache.key("tessera_r2", "b" * 64, export.TileWork(
             "t", tile.path, tile.sha256, 1, SIDE, SIDE, np.array([[5, 5], [7, 6]]), tile.positions), CROP),
         "crop": cache.key("tessera_r2", "b" * 64, tile, CROP - 2),
-        "code": export.FeatureCache(tmp_path / "cache", "f" * 64).key("tessera_r2", "b" * 64, tile, CROP),
+        **{f"environment {name}": export.FeatureCache(tmp_path / "cache", {**ENVIRONMENT, name: "other"}).key(
+            "tessera_r2", "b" * 64, tile, CROP) for name in ENVIRONMENT},
     }
     for change, key in changed.items():
         assert cache.load(key) is None, change
@@ -460,7 +477,8 @@ def test_tessera_source_product_is_the_one_tile_readiness_requires(tmp_path):
 
 
 def test_producer_identity_is_the_verified_model_environment(tmp_path, monkeypatch, runtime):
-    producer = export.producer_identity(tmp_path / "runtime.json", SOURCE, IMAGE)
+    producer, verified = export.producer_identity(tmp_path / "runtime.json", SOURCE, IMAGE)
+    assert verified is runtime
     assert producer["packages"] == {"numpy": "2.2.6", "torch": "https://download.invalid/torch-2.10.0.whl"}
     model = runtime["environments"]["model"]
     model["python"]["path"] = "/opt/venvs/model/bin/python"
