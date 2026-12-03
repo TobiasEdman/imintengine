@@ -20,12 +20,16 @@ Inference reuses the sealed pieces of ``extract_plot_features``:
 identity, the hook on the input of the final class projection and
 ``_sample_feature``. Each arm runs over the chosen tiles of the included
 plot-years. Its hooked map is sampled at each plot pixel inside the arm's
-centre crop.
+centre crop. Each tile's vectors go to ``--feature-cache`` as soon as they
+exist, one create-only record per arm and tile. A record is reused only when
+its whole key matches: the arm, the checkpoint and tile SHA-256, the exact
+plot pixels, and a digest of the code and crop declaration that produce it.
+The release is assembled from the cache alone.
 
 A failed tile, a missing hook, or a non-finite or all-zero vector fails the
 run before the release directory exists (owner decision 2026-12-02). Fix the
-cause and rerun the same plan. Nothing is reselected, and no exclusion after
-inference is ever written.
+cause and rerun the same plan: the records already written are reused.
+Nothing is reselected, and no exclusion after inference is ever written.
 
     python scripts/export_qml_release.py \\
         --plan-dir /data/qml/development_plan --plan-sha256 <hex> \\
@@ -33,6 +37,7 @@ inference is ever written.
         --plot-index /data/nfi/nfi_index_v5_2026-10-24.parquet \\
         --checkpoint prithvi600m_r2 <path> <bytes> <sha256> \\
         --checkpoint tessera_r2 <path> <bytes> <sha256> \\
+        --feature-cache /data/qml/feature_cache \\
         --runtime-manifest /opt/provenance/runtime.json \\
         --source-git-sha <40 hex> --runtime-image <repository@sha256:...> \\
         --out-dir /data/qml/development_release
@@ -41,8 +46,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
+import os
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -66,6 +74,7 @@ from prepare_qml_development import (
 from imint.crop_distill_runtime import snapshot_tree, tree_payload_sha256, verify_runtime
 from imint.eval.fieldtruth import (
     NFI_KEY, load_frozen_holdout, observation_keys, read_verified_parquet, require_columns,
+    sha256_file,
 )
 from imint.eval.qml_export import (
     ARMS, AUXILIARY_SOURCE, CONSUMER, CROP_PLACEMENT, FEATURE_KIND, FILE_NAMES,
@@ -92,6 +101,15 @@ SOURCE_PRODUCTS = MappingProxyType({"prithvi600m_r2": PRITHVI_SOURCE_PRODUCT,
                                     "tessera_r2": TESSERA_SOURCE_PRODUCT})
 #: Frame years are read from ``_build_coords`` relative to this tile year.
 _ANY_YEAR = 2020
+FEATURE_CACHE_SCHEMA = "imint.qml-feature-cache.v1"
+#: Code that can change a hooked vector: these files and every model
+#: definition and configuration below the trees. An edit to any of it
+#: makes every feature record stale.
+FEATURE_SOURCES = ("scripts/export_qml_release.py", "scripts/extract_plot_features.py",
+                   "scripts/inference_comparison.py", "imint/eval/qml_export.py", "imint/sealed_io.py",
+                   "imint/training/unified_dataset.py")
+FEATURE_SOURCE_TREES = ("imint/fm",)
+FEATURE_SOURCE_PATTERNS = ("*.py", "*.json")
 
 Key = tuple[str, str, int]
 
@@ -366,15 +384,93 @@ def describe_arm(arm: str, model, *, checkpoint: Mapping, crop: int, aux_names: 
     }
 
 
-def extract_arm(arm: str, *, infcmp, model, store: dict, device, crop: int, aux_names: Sequence[str],
-                work: Sequence[TileWork], rows: int) -> np.ndarray:
-    """Every included plot-year's hooked vector, in feature-table row order.
+def feature_code_sha256() -> str:
+    """Digest of every source in FEATURE_SOURCES and FEATURE_SOURCE_TREES."""
+    files = [REPO / name for name in FEATURE_SOURCES] + sorted(
+        path for tree in FEATURE_SOURCE_TREES for pattern in FEATURE_SOURCE_PATTERNS
+        for path in (REPO / tree).rglob(pattern))
+    digests = {path.relative_to(REPO).as_posix(): sha256_file(path) for path in files}
+    return hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
+
+
+def canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def valid_vectors(features: np.ndarray, rows: int, width: int) -> bool:
+    """float32 of the given shape, finite, and with a nonzero component in every row."""
+    return (features.dtype == np.float32 and features.shape == (rows, width)
+            and bool(np.isfinite(features).all()) and bool(features.any(axis=1).all()))
+
+
+class FeatureCache:
+    """Per-tile feature records shared across runs: one create-only .npz per
+    key, named by the key's digest and repeating the key in full."""
+
+    def __init__(self, directory: Path, code_sha256: str) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        self._directory, self._code_sha256 = directory, code_sha256
+
+    def key(self, arm: str, checkpoint_sha256: str, tile: TileWork, crop: int) -> dict:
+        return {"schema": FEATURE_CACHE_SCHEMA, "arm": arm, "checkpoint_sha256": checkpoint_sha256,
+                "tile_sha256": tile.sha256, "pixels": tile.pixels.tolist(), "code_sha256": self._code_sha256,
+                "crop": {"size_px": crop, "placement": CROP_PLACEMENT, **SAMPLING}}
+
+    def _path(self, key: dict) -> Path:
+        return self._directory / f"{hashlib.sha256(canonical(key)).hexdigest()}.npz"
+
+    def load(self, key: dict) -> np.ndarray | None:
+        """The record's vectors, or None when no record has this key. A record
+        under this key's name that is not exactly it is refused, never reused."""
+        path = self._path(key)
+        if not path.exists():
+            return None
+        with np.load(path, allow_pickle=False) as record:
+            if set(record.files) != {"key", "features"}:
+                raise ValueError(f"feature cache record {path.name} is malformed; remove it to recompute")
+            stored, features = record["key"].tobytes(), record["features"]
+        if stored != canonical(key) or not valid_vectors(features, len(key["pixels"]), WIDTHS[key["arm"]]):
+            raise ValueError(f"feature cache record {path.name} is not this key's; remove it to recompute")
+        return features
+
+    def store(self, key: dict, features: np.ndarray) -> None:
+        """Publish a record atomically and create-only: a private temporary
+        file, fsynced, then linked to its name, which fails if it exists."""
+        if not valid_vectors(features, len(key["pixels"]), WIDTHS[key["arm"]]):
+            raise ValueError("only finite, nonzero vectors are cached")
+        buffer = io.BytesIO()
+        np.savez(buffer, key=np.frombuffer(canonical(key), dtype=np.uint8), features=features)
+        path = self._path(key)
+        temporary = self._directory / f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(buffer.getvalue())
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.link(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        directory = os.open(self._directory, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+
+def cache_arm(arm: str, *, cache: FeatureCache, checkpoint_sha256: str, infcmp, model, store: dict, device,
+              crop: int, aux_names: Sequence[str], work: Sequence[TileWork]) -> int:
+    """Cache every chosen tile's hooked vectors for one arm; return how many
+    tiles needed inference.
 
     Strict: any failed tile, missing hook, or non-finite or all-zero vector
-    raises ReleaseFailure; nothing is skipped."""
-    width = WIDTHS[arm]
-    features = np.zeros((rows, width), dtype=np.float32)
+    raises ReleaseFailure; nothing is skipped, and what is cached stays."""
+    width, inferred = WIDTHS[arm], 0
     for done, tile in enumerate(work, start=1):
+        key = cache.key(arm, checkpoint_sha256, tile, crop)
+        if cache.load(key) is not None:
+            continue
+        inferred += 1
         store["feat"] = None   # a forward that captures nothing cannot reuse the last tile's map
         try:
             probs, _, _ = infcmp.run_inference(
@@ -394,9 +490,23 @@ def extract_arm(arm: str, *, infcmp, model, store: dict, device, crop: int, aux_
             raise ReleaseFailure(f"{arm}: non-finite vector on {tile.name}")
         if not vectors.any(axis=1).all():
             raise ReleaseFailure(f"{arm}: all-zero vector on {tile.name}")
+        cache.store(key, vectors)
+        if inferred % PROGRESS_EVERY == 0:
+            print(f"{arm}: {done}/{len(work)} tiles, {inferred} inferred", flush=True)
+    print(f"{arm}: {len(work)} tiles, {inferred} inferred, {len(work) - inferred} from the cache", flush=True)
+    return inferred
+
+
+def assemble_arm(arm: str, *, cache: FeatureCache, checkpoint_sha256: str, crop: int,
+                 work: Sequence[TileWork], rows: int) -> np.ndarray:
+    """Every included plot-year's vector in feature-table row order, read
+    from the cache only."""
+    features = np.zeros((rows, WIDTHS[arm]), dtype=np.float32)
+    for tile in work:
+        vectors = cache.load(cache.key(arm, checkpoint_sha256, tile, crop))
+        if vectors is None:
+            raise ValueError(f"{arm}: no cached features for {tile.name}")
         features[tile.positions] = vectors
-        if done % PROGRESS_EVERY == 0 or done == len(work):
-            print(f"{arm}: {done}/{len(work)} tiles", flush=True)
     return features
 
 
@@ -443,6 +553,8 @@ def main(argv: list[str] | None = None) -> dict:
                     help="sealed image provenance, normally /opt/provenance/runtime.json")
     ap.add_argument("--source-git-sha", required=True, help="reviewed source SHA baked into the image")
     ap.add_argument("--runtime-image", required=True, help="this image, pinned with @sha256")
+    ap.add_argument("--feature-cache", type=Path, required=True,
+                    help="directory of per-tile feature records, shared across runs")
     ap.add_argument("--out-dir", type=Path, required=True, help="new release directory; never reused")
     ap.add_argument("--device", help="torch device; default cuda when available, else cpu")
     args = ap.parse_args(argv)
@@ -479,18 +591,21 @@ def main(argv: list[str] | None = None) -> dict:
 
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
     infcmp = _load_inference_comparison()
-    descriptions, features = {}, {}
+    cache = FeatureCache(args.feature_cache, feature_code_sha256())
+    descriptions = {}
     for arm in ARMS:
         model, store = load_arm(infcmp, arm, checkpoints[arm], freeze["cells"][arm], aux[arm], device)
         try:
             descriptions[arm] = describe_arm(
                 arm, model, checkpoint=checkpoints[arm], crop=crops[arm], aux_names=aux[arm],
                 source_product=SOURCE_PRODUCTS[arm], inputs_report_sha256=plan["checkpoint_inputs_sha256"])
-            vectors = extract_arm(arm, infcmp=infcmp, model=model, store=store, device=device,
-                                  crop=crops[arm], aux_names=aux[arm], work=work, rows=len(included))
+            cache_arm(arm, cache=cache, checkpoint_sha256=checkpoints[arm]["sha256"], infcmp=infcmp,
+                      model=model, store=store, device=device, crop=crops[arm], aux_names=aux[arm], work=work)
         finally:
             store["handle"].remove()
-        features[arm] = feature_table(included, tiles, vectors)
+    features = {arm: feature_table(included, tiles, assemble_arm(
+                    arm, cache=cache, checkpoint_sha256=checkpoints[arm]["sha256"], crop=crops[arm],
+                    work=work, rows=len(included))) for arm in ARMS}
 
     args.out_dir.mkdir(parents=True, exist_ok=False)
     artifacts = {name: publish_artifact(args.out_dir, FILE_NAMES[name], contents[name], tables[name].num_rows)

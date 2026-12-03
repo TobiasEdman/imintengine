@@ -155,6 +155,7 @@ def build_release_world(tmp_path: Path, configs: dict | None = None) -> tuple[li
                   "--freeze-dir", str(tmp_path / "freeze"),
                   "--checkpoint-inputs", args[args.index("--checkpoint-inputs") + 1],
                   "--plot-index", args[args.index("--plot-index") + 1], *checkpoints,
+                  "--feature-cache", str(tmp_path / "feature_cache"),
                   "--runtime-manifest", str(tmp_path / "runtime.json"), "--source-git-sha", SOURCE,
                   "--runtime-image", IMAGE, "--device", "cpu"]
 
@@ -268,6 +269,66 @@ def test_a_loss_after_inference_fails_the_run_and_writes_no_manifest(tmp_path, m
     with pytest.raises(export.ReleaseFailure, match=failure):
         run_export(monkeypatch, args, tmp_path / "release", FakeInference(**fake))
     assert not (tmp_path / "release").exists()
+
+
+def cache_records(tmp_path: Path) -> list[str]:
+    return sorted(path.name for path in (tmp_path / "feature_cache").iterdir())
+
+
+def test_a_rerun_after_a_failure_reuses_the_tiles_already_cached(tmp_path, monkeypatch, runtime):
+    _, args = build_release_world(tmp_path)
+    with pytest.raises(export.ReleaseFailure, match="tile-failed on e_2020"):
+        run_export(monkeypatch, args, tmp_path / "failed", FakeInference(fail="e_2020"))
+    assert not (tmp_path / "failed").exists()
+    assert len(cache_records(tmp_path)) == 1 and not cache_records(tmp_path)[0].startswith(".")
+    rerun, fake = run_export(monkeypatch, args, tmp_path / "rerun")
+    # Prithvi's a_2020 survived the failed run; everything else is inferred now.
+    assert fake.forwarded == [("prithvi_600m", "e_2020", ("dem", "height")),
+                              ("tessera_v1", "a_2020", ("dem",)), ("tessera_v1", "e_2020", ("dem",))]
+    assert len(cache_records(tmp_path)) == 4
+    again, fake = run_export(monkeypatch, args, tmp_path / "again")
+    assert fake.forwarded == []
+    for arm in qe.ARMS:
+        assert feature_rows(tmp_path / "again", again["representations"][arm]).equals(
+            feature_rows(tmp_path / "rerun", rerun["representations"][arm]))
+
+
+def cached_tile(tmp_path: Path) -> tuple[export.FeatureCache, export.TileWork, np.ndarray]:
+    cache = export.FeatureCache(tmp_path / "cache", "c" * 64)
+    tile = export.TileWork("t", tmp_path / "t.npz", "a" * 64, 1, SIDE, SIDE,
+                           np.array([[5, 5], [6, 7]]), np.array([0, 1]))
+    vectors = np.random.default_rng(0).uniform(0.5, 1.0, (2, 128)).astype(np.float32)
+    cache.store(cache.key("tessera_r2", "b" * 64, tile, CROP), vectors)
+    return cache, tile, vectors
+
+
+def test_a_cached_record_is_reused_only_under_its_exact_key(tmp_path):
+    cache, tile, vectors = cached_tile(tmp_path)
+    np.testing.assert_array_equal(cache.load(cache.key("tessera_r2", "b" * 64, tile, CROP)), vectors)
+    changed = {
+        "checkpoint": cache.key("tessera_r2", "d" * 64, tile, CROP),
+        "tile": cache.key("tessera_r2", "b" * 64, export.TileWork(
+            "t", tile.path, "e" * 64, 1, SIDE, SIDE, tile.pixels, tile.positions), CROP),
+        "pixels": cache.key("tessera_r2", "b" * 64, export.TileWork(
+            "t", tile.path, tile.sha256, 1, SIDE, SIDE, np.array([[5, 5], [7, 6]]), tile.positions), CROP),
+        "crop": cache.key("tessera_r2", "b" * 64, tile, CROP - 2),
+        "code": export.FeatureCache(tmp_path / "cache", "f" * 64).key("tessera_r2", "b" * 64, tile, CROP),
+    }
+    for change, key in changed.items():
+        assert cache.load(key) is None, change
+
+
+def test_an_invalid_cached_record_is_refused_not_reused(tmp_path):
+    cache, tile, _ = cached_tile(tmp_path)
+    key = cache.key("tessera_r2", "b" * 64, tile, CROP)
+    [record] = (tmp_path / "cache").glob("*.npz")
+    np.savez(record, key=np.frombuffer(export.canonical(key), dtype=np.uint8),
+             features=np.zeros((2, 128), np.float32))
+    with pytest.raises(ValueError, match="remove it to recompute"):
+        cache.load(key)
+    with pytest.raises(FileExistsError):
+        cache.store(key, np.ones((2, 128), np.float32))
+    assert [p.name for p in (tmp_path / "cache").iterdir()] == [record.name]
 
 
 def test_a_hooked_width_other_than_the_contract_is_refused(tmp_path, monkeypatch, runtime):
