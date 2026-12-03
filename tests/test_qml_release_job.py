@@ -36,9 +36,10 @@ SUPPORT_RECORD = ROOT / "docs" / "experiments" / "nfi_multiyear_support_20261026
 FREEZE_RECORD = ROOT / "docs" / "experiments" / "nfi_multiyear_freeze_20261027.json"
 #: main after #179, the first commit carrying steps 1 and 2.
 PINNED_SHA = "d52a2f233c1b3cbd8c84052104b54b4d21ad3977"
-#: Placeholder until build-pipeline-images publishes the image for PINNED_SHA.
-IMAGE = re.compile(r"ghcr\.io/tobiasedman/imint-ladder-crop-distill@sha256:"
-                   r"(REPLACE_WITH_D52A2F2_BUILD_DIGEST|[0-9a-f]{64})")
+#: The ladder-crop-distill image build-pipeline-images published for PINNED_SHA
+#: (run 47114014253, tag sha-d52a2f2).
+IMAGE_DIGEST = "6b671de6d4aab235b2fe8d475b90a939fe801b7715b0ad3b60813c91f94fe4fa"
+IMAGE = re.compile(rf"ghcr\.io/tobiasedman/imint-ladder-crop-distill@sha256:{IMAGE_DIGEST}")
 SCRIPTS = ("nfi_checkpoint_inputs.py", "prepare_qml_development.py", "export_qml_release.py")
 #: Each arm's environment prefix and its R2 checkpoint in the crop-distill protocol.
 CHECKPOINTS = {"prithvi600m_r2": ("PRITHVI_R2", "prithvi600m"), "tessera_r2": ("TESSERA_R2", "tessera")}

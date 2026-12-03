@@ -20,9 +20,9 @@
 # verify_runtime (imint/crop_distill_runtime.py): the baked source must be SHA
 # and unchanged, the interpreter the model venv's, so a clone in a plain
 # python image cannot satisfy it. The preflight runs the same check before
-# any work. IMAGE_REF stays a placeholder until build-pipeline-images has
-# published ladder-crop-distill for SHA; the pod refuses a placeholder and
-# kubelet cannot pull one.
+# any work. IMAGE_REF is the ladder-crop-distill image that
+# build-pipeline-images published for SHA (run 47114014253, 2026-12-03, tag
+# sha-d52a2f2); its log records source_git_sha=SHA for this digest.
 #
 # Inputs on PVC imint-data (cluster ice, namespace mmm-nlp-group), mounted
 # read-only at /cephfs and at /data so the freeze's paths resolve unchanged:
@@ -59,8 +59,8 @@ spec:
       restartPolicy: Never
       activeDeadlineSeconds: 43200   # 12 h: tile audits, holdout hashing, two arms' inference
       automountServiceAccountToken: false
-      imagePullSecrets:
-        - name: ghcr-push
+      # No pull secret: the ladder-crop-distill package is public (anonymous
+      # pull checked 2026-12-03), and mmm-nlp-group has no ghcr secret.
       nodeSelector:
         accelerator: nvidia-h100
       securityContext:
@@ -69,7 +69,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: release
-          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_D52A2F2_BUILD_DIGEST
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:6b671de6d4aab235b2fe8d475b90a939fe801b7715b0ad3b60813c91f94fe4fa
           imagePullPolicy: IfNotPresent
           command:
             - /bin/bash
@@ -137,7 +137,7 @@ spec:
           env:
             # Source and image: the image must be ladder-crop-distill built at SHA.
             - {name: SHA, value: "d52a2f233c1b3cbd8c84052104b54b4d21ad3977"}
-            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_D52A2F2_BUILD_DIGEST"}
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:6b671de6d4aab235b2fe8d475b90a939fe801b7715b0ad3b60813c91f94fe4fa"}
             - {name: RUN_ID, value: "20261203a"}
             - {name: INDEX, value: /data/nfi/nfi_index_v5_2026-10-24.parquet}
             - {name: INDEX_SHA256, value: "323176a1e5afa73e9d6e460b6ac0f135aced550bb1816ce357105bc1af39e90c"}
