@@ -55,6 +55,8 @@ PRODUCER_REPOSITORY = "TobiasEdman/imintengine"
 #: ``bundles.REPRESENTATIONS``); each is the frozen NFI cell of that name.
 WIDTHS = MappingProxyType({"prithvi600m_r2": 256, "tessera_r2": 128})
 ARMS = tuple(WIDTHS)
+#: Each arm's rung on the ladder: both are the frozen R2 cells.
+RUNGS = MappingProxyType({"prithvi600m_r2": 2, "tessera_r2": 2})
 #: Both arms are the input of the final class projection, hooked as the
 #: sealed ``extract_plot_features`` hooks it (owner decision 2026-12-02).
 FEATURE_KIND = "classifier-input-hook"

@@ -77,7 +77,7 @@ from imint.eval.fieldtruth import (
 )
 from imint.eval.qml_export import (
     ARMS, AUXILIARY_SOURCE, CONSUMER, CROP_PLACEMENT, FEATURE_KIND, FILE_NAMES,
-    INVENTORY_PARTITION, PLAN_FILE, PLAN_SCHEMA, PRODUCER_REPOSITORY, PURPOSE, REASONS,
+    INVENTORY_PARTITION, PLAN_FILE, PLAN_SCHEMA, PRODUCER_REPOSITORY, PURPOSE, REASONS, RUNGS,
     SAMPLING, TABLE_SCHEMAS, WIDTHS, centre_crop, feature_schema, feature_table,
     in_centre_crop, publish_artifact, shard_name, valid_vectors, write_feature_shards, write_manifest,
 )
@@ -361,7 +361,7 @@ def describe_arm(arm: str, model, *, checkpoint: Mapping, crop: int, aux_names: 
     path = Path(checkpoint["path"])
     return {
         "width": WIDTHS[arm], "kind": FEATURE_KIND, "backbone": model.fm_spec.name,
-        "rung": int(arm.rpartition("_r")[2]), "modalities": list(model.fm_spec.input_bands),
+        "rung": RUNGS[arm], "modalities": list(model.fm_spec.input_bands),
         "time_inputs": time_inputs(model, aux_names),
         "checkpoint": {"name": f"{path.parent.name}/{path.name}", "bytes": checkpoint["bytes"],
                        "sha256": checkpoint["sha256"]},

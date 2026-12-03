@@ -260,6 +260,11 @@ def test_json_writer_is_create_only_and_refuses_nan(tmp_path):
         qe.write_json(tmp_path / "nan.json", {"a": math.nan})
 
 
+def test_every_arm_declares_its_width_and_rung():
+    assert set(qe.RUNGS) == set(qe.WIDTHS) == set(qe.ARMS)
+    assert all(type(rung) is int and rung >= 1 for rung in qe.RUNGS.values())
+
+
 def test_centre_crop_is_the_arithmetic_of_in_centre_crop():
     assert qe.centre_crop(height=512, width=520, size=504) == (4, 8, 504)
     assert qe.centre_crop(height=8, width=6, size=504) == (1, 0, 6)
