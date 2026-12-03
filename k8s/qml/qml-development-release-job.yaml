@@ -1,0 +1,183 @@
+# Task 0182 step 3: the QML development release of both R2 arms
+# (prithvi600m_r2, width 256; tessera_r2, width 128) for qml-eo-experiment,
+# purpose and inventory partition qml-development, fixed in
+# imint/eval/qml_export.py. Running it needs Tobias's go.
+#
+# One pod, three steps, each failing the pod on error:
+#   a. scripts/nfi_checkpoint_inputs.py: the two R2 cells' input contracts,
+#      from the frozen checkpoints, into a new report; its sha256 is taken here.
+#   b. scripts/prepare_qml_development.py: the plan, one tile per plot-year
+#      chosen before inference; the frozen holdout and the teacher-exposed
+#      plot-years are never planned. Its plan.json sha256 is taken here.
+#   c. scripts/export_qml_release.py: both arms' features for that plan;
+#      manifest.json is written last.
+# Every output goes under /data/qml/development_release_${RUN_ID}/; the pod
+# refuses to start when that directory exists, so a rerun takes a new RUN_ID
+# (and recomputes: its caches are new). The log carries counts and digests,
+# no plot id or coordinate.
+#
+# Runtime: the sealed ladder-crop-distill image built at SHA. The export runs
+# verify_runtime (imint/crop_distill_runtime.py): the baked source must be SHA
+# and unchanged, the interpreter the model venv's, so a clone in a plain
+# python image cannot satisfy it. The preflight runs the same check before
+# any work. IMAGE_REF is the ladder-crop-distill image that
+# build-pipeline-images published for SHA (run 47114014253, 2026-12-03, tag
+# sha-d52a2f2); its log records source_git_sha=SHA for this digest.
+#
+# Inputs on PVC imint-data (cluster ice, namespace mmm-nlp-group), mounted
+# read-only at /cephfs and at /data so the freeze's paths resolve unchanged:
+#   nfi/nfi_index_v5_2026-10-24.parquet
+#   nfi/nfi_holdout_freeze_2026-10-27/{manifest.json,holdout.parquet,training.parquet}
+#   checkpoints/ladder/{prithvi600m_r2,tessera_r2}/best_model.pt
+#   the seven tile roots in ROOTS below.
+# The only writable mount is qml/ (subPath), at /data/qml. Root, as the
+# freeze Job, because the PVC's directories are root-owned.
+#
+# Values from records: INDEX_SHA256 and ROOTS, the v5 index record in
+# docs/experiments/nfi_multiyear_support_20261026.json; FREEZE_SHA256,
+# docs/experiments/nfi_multiyear_freeze_20261027.json; the checkpoints,
+# scripts/crop_distill_protocol.py (the export also requires each to equal
+# its frozen cell). tests/test_qml_release_job.py holds them to those.
+#
+# Not applied by the author:
+#   kubectl --context ice create --dry-run=server -f k8s/qml/qml-development-release-job.yaml
+#   kubectl --context ice create -f k8s/qml/qml-development-release-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: qml-development-release-20261203a
+  namespace: mmm-nlp-group
+  labels: {app: qml-export, task: "0182", purpose: qml-development}
+spec:
+  backoffLimit: 0
+  # As the ice f5 jobs: the run cap is on the pod, so queue time does not count.
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels: {app: qml-export, task: "0182", purpose: qml-development}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 43200   # 12 h: tile audits, holdout hashing, two arms' inference
+      automountServiceAccountToken: false
+      # No pull secret: the ladder-crop-distill package is public (anonymous
+      # pull checked 2026-12-03), and mmm-nlp-group has no ghcr secret.
+      nodeSelector:
+        accelerator: nvidia-h100
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: release
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:6b671de6d4aab235b2fe8d475b90a939fe801b7715b0ad3b60813c91f94fe4fa
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              set -o noclobber
+              echo "=== qml-development-release ${RUN_ID} — $(date -u) ==="
+              [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "FATAL: source not pinned (SHA=$SHA)"; exit 1; }
+              [[ "$IMAGE_REF" =~ ^ghcr\.io/tobiasedman/imint-ladder-crop-distill@sha256:[0-9a-f]{64}$ ]] || { echo "FATAL: image not pinned (IMAGE_REF=$IMAGE_REF)"; exit 1; }
+              [[ "$RUN_ID" =~ ^[0-9]{8}[a-z]$ ]] || { echo "FATAL: RUN_ID must be a date and a letter (RUN_ID=$RUN_ID)"; exit 1; }
+              RUN=/data/qml/development_release_${RUN_ID}
+              [[ ! -e "$RUN" ]] || { echo "FATAL: $RUN exists; set a new RUN_ID"; exit 1; }
+              # The baked source is SHA and unchanged, the image is IMAGE_REF's runtime.
+              /usr/local/bin/python /opt/imintengine/scripts/crop_distill_provenance.py verify-runtime \
+                --source-git-sha "$SHA" --image-ref "$IMAGE_REF" --runtime-manifest /opt/provenance/runtime.json
+              echo "HEAD: $SHA (baked, verified)"
+              echo "IMAGE: $IMAGE_REF"
+              /opt/venvs/model/bin/python -c 'import sys, torch; torch.cuda.is_available() or sys.exit("FATAL: no CUDA device"); print("GPU:", torch.cuda.get_device_name(0), "torch", torch.__version__)'
+              ROOTS=(cohort:/data/unified_v2_512 campaign:/data/unified_v2_512_nfi2024_staging holdout_copy:/data/holdout_eval_512 topup2018:/data/unified_v2_512_nfi2018_staging topup2019:/data/unified_v2_512_nfi2019_staging topup2021:/data/unified_v2_512_nfi2021_staging topup2022:/data/unified_v2_512_nfi2022_staging)
+              ROOT_ARGS=()
+              for ROOT in "${ROOTS[@]}"; do
+                test -d "${ROOT#*:}" || { echo "FATAL: missing root ${ROOT#*:}"; exit 1; }
+                ROOT_ARGS+=(--root "$ROOT")
+              done
+              for F in "$INDEX" "$FREEZE_DIR/manifest.json" "$PRITHVI_R2_PATH" "$TESSERA_R2_PATH"; do
+                test -f "$F" || { echo "FATAL: missing $F"; exit 1; }
+              done
+              mkdir "$RUN"
+              echo "run directory: $RUN"
+
+              echo "=== a: checkpoint input report, both R2 cells — $(date -u) ==="
+              CELLS="$RUN/checkpoint_cells.json"
+              REPORT="$RUN/checkpoint_inputs_r2.json"
+              printf '{"prithvi600m_r2": {"checkpoint": {"path": "%s", "bytes": %d, "sha256": "%s"}}, "tessera_r2": {"checkpoint": {"path": "%s", "bytes": %d, "sha256": "%s"}}}\n' "$PRITHVI_R2_PATH" "$PRITHVI_R2_BYTES" "$PRITHVI_R2_SHA256" "$TESSERA_R2_PATH" "$TESSERA_R2_BYTES" "$TESSERA_R2_SHA256" > "$CELLS"
+              /opt/venvs/model/bin/python -u /opt/imintengine/scripts/nfi_checkpoint_inputs.py < "$CELLS" > "$REPORT"
+              REPORT_SHA256=$(sha256sum "$REPORT")
+              REPORT_SHA256=${REPORT_SHA256%% *}
+              echo "checkpoint input report sha256: $REPORT_SHA256"
+
+              echo "=== b: plan — $(date -u) ==="
+              /opt/venvs/model/bin/python -u /opt/imintengine/scripts/prepare_qml_development.py \
+                --plot-index "$INDEX" --plot-index-sha256 "$INDEX_SHA256" \
+                "${ROOT_ARGS[@]}" \
+                --freeze-dir "$FREEZE_DIR" --freeze-manifest-sha256 "$FREEZE_SHA256" \
+                --checkpoint-inputs "$REPORT" --checkpoint-inputs-sha256 "$REPORT_SHA256" \
+                --audit-cache "$RUN/tile_audit_cache" --out-dir "$RUN/plan"
+              PLAN_SHA256=$(sha256sum "$RUN/plan/plan.json")
+              PLAN_SHA256=${PLAN_SHA256%% *}
+              echo "plan.json sha256: $PLAN_SHA256"
+
+              echo "=== c: export — $(date -u) ==="
+              /opt/venvs/model/bin/python -u /opt/imintengine/scripts/export_qml_release.py \
+                --plan-dir "$RUN/plan" --plan-sha256 "$PLAN_SHA256" \
+                --freeze-dir "$FREEZE_DIR" --checkpoint-inputs "$REPORT" --plot-index "$INDEX" \
+                --checkpoint prithvi600m_r2 "$PRITHVI_R2_PATH" "$PRITHVI_R2_BYTES" "$PRITHVI_R2_SHA256" \
+                --checkpoint tessera_r2 "$TESSERA_R2_PATH" "$TESSERA_R2_BYTES" "$TESSERA_R2_SHA256" \
+                --runtime-manifest /opt/provenance/runtime.json --source-git-sha "$SHA" --runtime-image "$IMAGE_REF" \
+                --feature-cache "$RUN/feature_cache" --device cuda --out-dir "$RUN/release"
+              RELEASE_SHA256=$(sha256sum "$RUN/release/manifest.json")
+              RELEASE_SHA256=${RELEASE_SHA256%% *}
+              echo "HEAD $SHA; image $IMAGE_REF"
+              echo "report $REPORT_SHA256; plan.json $PLAN_SHA256; release manifest.json $RELEASE_SHA256"
+              echo "=== done: $RUN/release — $(date -u) ==="
+          env:
+            # Source and image: the image must be ladder-crop-distill built at SHA.
+            - {name: SHA, value: "d52a2f233c1b3cbd8c84052104b54b4d21ad3977"}
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:6b671de6d4aab235b2fe8d475b90a939fe801b7715b0ad3b60813c91f94fe4fa"}
+            - {name: RUN_ID, value: "20261203a"}
+            - {name: INDEX, value: /data/nfi/nfi_index_v5_2026-10-24.parquet}
+            - {name: INDEX_SHA256, value: "323176a1e5afa73e9d6e460b6ac0f135aced550bb1816ce357105bc1af39e90c"}
+            - {name: FREEZE_DIR, value: /data/nfi/nfi_holdout_freeze_2026-10-27}
+            - {name: FREEZE_SHA256, value: "daaa428754aa4acfd832d9cc0fe5a0acb60e86ade2b511699f1181732697ff2c"}
+            # The frozen cells' paths: the export refuses another resolved path.
+            - {name: PRITHVI_R2_PATH, value: /cephfs/checkpoints/ladder/prithvi600m_r2/best_model.pt}
+            - {name: PRITHVI_R2_BYTES, value: "2741619081"}
+            - {name: PRITHVI_R2_SHA256, value: "89d544c06fd353772722dec5600a4ba8696fd8971250f471b47f6b53828d1d46"}
+            - {name: TESSERA_R2_PATH, value: /cephfs/checkpoints/ladder/tessera_r2/best_model.pt}
+            - {name: TESSERA_R2_BYTES, value: "1596322"}
+            - {name: TESSERA_R2_SHA256, value: "9dd7cfcad09b26576d23c846c29c3fd540d463b97a72df0b7557f6558dbced04"}
+            - {name: HOME, value: /scratch}
+            - {name: TMPDIR, value: /scratch}
+            - {name: XDG_CACHE_HOME, value: /scratch/.cache}
+            - {name: MPLCONFIGDIR, value: /scratch/.mpl}
+            - {name: TORCH_HOME, value: /scratch/.torch}
+            - {name: TORCHINDUCTOR_CACHE_DIR, value: /scratch/.inductor}
+            - {name: TRITON_CACHE_DIR, value: /scratch/.triton}
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 64Gi, nvidia.com/gpu: "1"}
+            limits: {cpu: "8", memory: 64Gi, nvidia.com/gpu: "1"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            # Read-only everywhere except qml/, where the run directory is created.
+            - {name: data, mountPath: /cephfs, readOnly: true}
+            - {name: data, mountPath: /data, readOnly: true}
+            - {name: data, mountPath: /data/qml, subPath: qml}
+            - {name: scratch, mountPath: /scratch}
+            - {name: dshm, mountPath: /dev/shm}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: imint-data}
+        - name: scratch
+          emptyDir: {sizeLimit: 20Gi}
+        - name: dshm
+          emptyDir: {medium: Memory, sizeLimit: 16Gi}
