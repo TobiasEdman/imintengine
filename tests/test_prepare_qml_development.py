@@ -204,6 +204,15 @@ def test_a_clamped_or_missing_tessera_year_makes_a_tile_ineligible(tmp_path):
     assert chosen[(8, 2, 2025)] == "k_2025" and (8, 2, 2025) not in reasons
 
 
+@pytest.mark.parametrize("stamp", [np.float32(2025.0), np.array([2025, 2025]), np.str_("2025")])
+def test_a_malformed_tessera_year_is_refused(tmp_path, stamp):
+    tile = tmp_path / "t.npz"
+    write_tile(tile, year=2025, west=WEST)
+    rewrite_tile(tile, tessera_year=stamp)
+    with np.load(tile) as data, pytest.raises(ValueError, match="malformed tessera_year"):
+        prep.tessera_year_of(data, tile)
+
+
 def test_holdout_and_teacher_plot_years_are_never_planned(tmp_path):
     out = run(tmp_path)
     for name in qe.TABLE_SCHEMAS:

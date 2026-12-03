@@ -68,7 +68,7 @@ from extract_plot_features import (
     _load_inference_comparison, _sample_feature, register_preclassifier_hook,
 )
 from prepare_qml_development import (
-    PROGRESS_EVERY, arm_crops, arm_requirements, declared_tiles, sha256_arg,
+    PROGRESS_EVERY, arm_crops, arm_requirements, declared_tiles, sha256_arg, tessera_year_of,
 )
 
 from imint.crop_distill_runtime import snapshot_tree, tree_payload_sha256, verify_runtime
@@ -255,10 +255,7 @@ def tile_facts(path: Path, sha256: str, size: int) -> tuple[int, int, int | None
     data, buffer = _load_npz_for_inference(path, expected_sha256=sha256, expected_size=size)
     try:
         height, width = data["spectral"].shape[-2:]
-        stamp = data["tessera_year"] if "tessera_year" in data else None
-        if stamp is not None and (stamp.shape != () or stamp.dtype.kind not in "iu"):
-            raise ValueError(f"malformed tessera_year: {path}")
-        return int(height), int(width), None if stamp is None else int(stamp)
+        return int(height), int(width), tessera_year_of(data, path)
     finally:
         try:
             data.close()

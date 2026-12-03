@@ -48,6 +48,7 @@ import re
 import sys
 import time
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -163,15 +164,15 @@ class AuditedTile:
     tessera_year: int | None
 
 
-def stored_tessera_year(path: Path) -> int | None:
-    """The year the TESSERA enricher stamped on the tile's embedding, or None
-    when the tile carries no stamp; a malformed stamp stops the plan."""
-    with np.load(path, allow_pickle=False) as data:
-        if "tessera_year" not in data:
-            return None
-        value = data["tessera_year"]
+def tessera_year_of(data: Mapping, source: Path) -> int | None:
+    """The year the TESSERA enricher stamped on an open tile's embedding, or
+    None when the tile carries no stamp; a malformed stamp is refused. The
+    plan and the export both read the stamp here."""
+    if "tessera_year" not in data:
+        return None
+    value = data["tessera_year"]
     if value.shape != () or value.dtype.kind not in "iu":
-        raise ValueError(f"malformed tessera_year: {path}")
+        raise ValueError(f"malformed tessera_year: {source}")
     return int(value)
 
 
@@ -183,8 +184,10 @@ def audit_tile(path: Path, requirements: dict) -> tuple[AuditedTile | None, str]
     _, failures = audit_auxiliary_inputs(path, meta, requirements)
     if failures:
         return None, "auxiliary:" + ",".join(failures)
+    with np.load(path, allow_pickle=False) as data:
+        tessera_year = tessera_year_of(data, path)
     return AuditedTile(meta["year"], meta["height"], meta["width"], frame_2016_on_bar(path),
-                       stored_tessera_year(path)), "passed"
+                       tessera_year), "passed"
 
 
 def tessera_at(path: Path, pixels: list[tuple[int, int]]) -> list[bool]:
