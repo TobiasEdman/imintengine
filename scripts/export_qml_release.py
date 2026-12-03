@@ -79,7 +79,7 @@ from imint.eval.qml_export import (
     ARMS, AUXILIARY_SOURCE, CONSUMER, CROP_PLACEMENT, FEATURE_KIND, FILE_NAMES,
     INVENTORY_PARTITION, PLAN_FILE, PLAN_SCHEMA, PRODUCER_REPOSITORY, PURPOSE, REASONS,
     SAMPLING, TABLE_SCHEMAS, WIDTHS, centre_crop, feature_schema, feature_table,
-    in_centre_crop, publish_artifact, shard_name, write_feature_shards, write_manifest,
+    in_centre_crop, publish_artifact, shard_name, valid_vectors, write_feature_shards, write_manifest,
 )
 from imint.fetch import CDSE_COLLECTION, COLLECTION as DES_COLLECTION
 from imint.sealed_io import _load_npz_for_inference
@@ -384,12 +384,6 @@ def canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
-def valid_vectors(features: np.ndarray, rows: int, width: int) -> bool:
-    """float32 of the given shape, finite, and with a nonzero component in every row."""
-    return (features.dtype == np.float32 and features.shape == (rows, width)
-            and bool(np.isfinite(features).all()) and bool(features.any(axis=1).all()))
-
-
 class FeatureCache:
     """Per-tile feature records shared across runs: one create-only .npz per
     key, named by the key's digest and repeating the key in full."""
@@ -404,6 +398,11 @@ class FeatureCache:
                 "pixels": tile.pixels.tolist(),
                 "crop": {"size_px": crop, "placement": CROP_PLACEMENT, **SAMPLING}}
 
+    @staticmethod
+    def _valid(key: dict, features: np.ndarray) -> bool:
+        """The key's shape, and vectors a release may write as valid."""
+        return features.shape == (len(key["pixels"]), WIDTHS[key["arm"]]) and valid_vectors(features)
+
     def _path(self, key: dict) -> Path:
         return self._directory / f"{hashlib.sha256(canonical(key)).hexdigest()}.npz"
 
@@ -417,14 +416,14 @@ class FeatureCache:
             if set(record.files) != {"key", "features"}:
                 raise ValueError(f"feature cache record {path.name} is malformed; remove it to recompute")
             stored, features = record["key"].tobytes(), record["features"]
-        if stored != canonical(key) or not valid_vectors(features, len(key["pixels"]), WIDTHS[key["arm"]]):
+        if stored != canonical(key) or not self._valid(key, features):
             raise ValueError(f"feature cache record {path.name} is not this key's; remove it to recompute")
         return features
 
     def store(self, key: dict, features: np.ndarray) -> None:
         """Publish a record atomically and create-only: a private temporary
         file, fsynced, then linked to its name, which fails if it exists."""
-        if not valid_vectors(features, len(key["pixels"]), WIDTHS[key["arm"]]):
+        if not self._valid(key, features):
             raise ValueError("only finite, nonzero vectors are cached")
         buffer = io.BytesIO()
         np.savez(buffer, key=np.frombuffer(canonical(key), dtype=np.uint8), features=features)
@@ -474,10 +473,9 @@ def cache_arm(arm: str, *, cache: FeatureCache, checkpoint_sha256: str, infcmp, 
         if probs.shape[-2:] != (side, side) or tuple(feature_map.shape[:2]) != (1, width):
             raise ReleaseFailure(f"{arm}: unexpected output shape on {tile.name}")
         vectors = _sample_feature(feature_map, tile.pixels[:, 0] - top, tile.pixels[:, 1] - left, side)
-        if not np.isfinite(vectors).all():
-            raise ReleaseFailure(f"{arm}: non-finite vector on {tile.name}")
-        if not vectors.any(axis=1).all():
-            raise ReleaseFailure(f"{arm}: all-zero vector on {tile.name}")
+        if not valid_vectors(vectors):
+            reason = "non-finite" if not np.isfinite(vectors).all() else "all-zero"
+            raise ReleaseFailure(f"{arm}: {reason} vector on {tile.name}")
         cache.store(key, vectors)
         if inferred % PROGRESS_EVERY == 0:
             print(f"{arm}: {done}/{len(work)} tiles, {inferred} inferred", flush=True)

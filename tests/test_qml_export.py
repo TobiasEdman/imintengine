@@ -282,22 +282,29 @@ def test_feature_table_has_the_contract_schema_and_writes_every_row_valid():
     assert np.array_equal(np.column_stack([table[f"f{i:03d}"].to_numpy() for i in range(4)]), vectors(3, 4))
 
 
-@pytest.mark.parametrize("change, message", [
-    (lambda v: v.__setitem__((1, slice(None)), 0.0), "all zero"),
-    (lambda v: v.__setitem__((0, 2), np.nan), "not finite"),
-    (lambda v: v.__setitem__((2, 0), np.inf), "not finite"),
-])
-def test_feature_table_refuses_what_valid_cannot_describe(change, message):
+INVALID = {
+    "an all-zero row": lambda v: v.__setitem__((1, slice(None)), 0.0),
+    "a NaN": lambda v: v.__setitem__((0, 2), np.nan),
+    "an infinity": lambda v: v.__setitem__((2, 0), np.inf),
+}
+
+
+@pytest.mark.parametrize("change", INVALID.values(), ids=INVALID)
+def test_valid_vectors_and_feature_table_refuse_what_valid_cannot_describe(change):
     values = vectors(3, 4)
+    assert qe.valid_vectors(values)
     change(values)
-    with pytest.raises(ValueError, match=message):
+    assert not qe.valid_vectors(values)
+    with pytest.raises(ValueError, match="finite float32 vectors"):
         qe.feature_table(keys(3), ["t"] * 3, values)
 
 
 def test_feature_table_refuses_mismatched_or_widened_input():
     with pytest.raises(ValueError, match="one vector"):
         qe.feature_table(keys(3), ["t"] * 2, vectors(3, 4))
-    with pytest.raises(ValueError, match="float32"):
+    assert not qe.valid_vectors(vectors(3, 4).astype(np.float64))
+    assert not qe.valid_vectors(vectors(3, 4)[0])
+    with pytest.raises(ValueError, match="finite float32 vectors"):
         qe.feature_table(keys(3), ["t"] * 3, vectors(3, 4).astype(np.float64))
 
 

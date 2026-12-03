@@ -387,20 +387,21 @@ def feature_schema(width: int) -> pa.Schema:
                       *((f"f{i:03d}", pa.float32()) for i in range(width))])
 
 
+def valid_vectors(vectors: np.ndarray) -> bool:
+    """Whether every row of ``vectors`` may be written ``VALID``: a 2-D
+    float32 matrix, finite, with a nonzero component in every row."""
+    return (vectors.ndim == 2 and vectors.dtype == np.float32
+            and bool(np.isfinite(vectors).all()) and bool(vectors.any(axis=1).all()))
+
+
 def feature_table(keys: Sequence[tuple[str, str, int]], tiles: Sequence[str],
                   vectors: np.ndarray) -> pa.Table:
-    """One arm's features, a row per plot-year in ``keys`` order.
-
-    Every row is written ``valid``, so every vector must be finite and have a
-    nonzero component."""
+    """One arm's features, a row per plot-year in ``keys`` order; every row
+    is written ``VALID``, so ``vectors`` must pass ``valid_vectors``."""
     if not keys or vectors.ndim != 2 or vectors.shape[0] != len(keys) or len(tiles) != len(keys):
         raise ValueError("features need one vector and one tile per plot-year")
-    if vectors.dtype != np.float32:
-        raise ValueError(f"features must be float32, not {vectors.dtype}")
-    if not np.isfinite(vectors).all():
-        raise ValueError("a feature vector is not finite")
-    if not vectors.any(axis=1).all():
-        raise ValueError("a feature vector is all zero")
+    if not valid_vectors(vectors):
+        raise ValueError("features must be finite float32 vectors, none of them all zero")
     columns = {"TractID": [k[0] for k in keys], "PlotID": [k[1] for k in keys],
                "Year": [k[2] for k in keys], "tile_name": list(tiles), "validity": [VALID] * len(keys),
                **{f"f{i:03d}": column for i, column in enumerate(np.ascontiguousarray(vectors.T))}}
