@@ -1,0 +1,13 @@
+{
+  "id": "0185",
+  "subject": "Pin NFI amendment 2's ice jobs to the sealed image and source",
+  "description": "PR #182 (task 0184, NFI amendment 2) landed as 5ee2f62, and the sealed ladder-crop-distill image built from it was published as sha256:6035a7484804604d2cf62d473d4f9e39550c47079b557e057bd77f4f47aad767 (tag sha-5ee2f62). Tobias gave the go on 2026-12-05 for this pin step. Fill REPLACE_WITH_SEALED_IMAGE_DIGEST and REPLACE_WITH_MERGED_SHA in k8s/im023/eval2/*.yaml, as amendment 1's pin (task 0157) did. The approved-manifest placeholder stays until prepare has run and Tobias approves its digest. Not in scope: running anything.",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/im023-eval2-pin",
+  "created_at": "2026-12-05T13:06:24Z",
+  "updated_at": "2026-12-05T13:06:44Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-05T13:06:44Z"
+}

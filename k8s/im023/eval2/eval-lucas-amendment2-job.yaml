@@ -29,9 +29,8 @@
 # per-point parquet are then copied by exclusive create. A cell that fails
 # after the preflight is reported, the next still runs, and the Job fails at
 # the end. Root, as the other IM-023 eval Jobs.
-# Placeholders, filled in the pin commit after the merge:
-#   REPLACE_WITH_SEALED_IMAGE_DIGEST  the published image's digest
-#   REPLACE_WITH_MERGED_SHA           the commit baked into that image
+# Pinned 2026-12-05 (task 0185): the image build-pipeline-images published and signed
+# for 5ee2f62 (run 47520322170), and that commit.
 # Not applied by the author:
 #   kubectl --context ice create --dry-run=server -f <this file>
 apiVersion: batch/v1
@@ -57,7 +56,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: run
-          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:6035a7484804604d2cf62d473d4f9e39550c47079b557e057bd77f4f47aad767
           imagePullPolicy: IfNotPresent
           command: ["bash", "-c"]
           args:
@@ -157,8 +156,8 @@ spec:
               [ -z "$FAILED" ]
           env:
             # The image again, and the commit baked into it, for the preflight.
-            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST"}
-            - {name: SOURCE_GIT_SHA, value: REPLACE_WITH_MERGED_SHA}
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:6035a7484804604d2cf62d473d4f9e39550c47079b557e057bd77f4f47aad767"}
+            - {name: SOURCE_GIT_SHA, value: 5ee2f62adc2cfb0bb52714d8dedc46264c32c197}
             - {name: HOME, value: /scratch}
             - {name: TMPDIR, value: /scratch}
             - {name: XDG_CACHE_HOME, value: /scratch/.cache}
