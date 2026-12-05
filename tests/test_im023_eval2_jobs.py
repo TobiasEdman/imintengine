@@ -42,6 +42,8 @@ REPOSITORY = "ghcr.io/tobiasedman/imint-ladder-crop-distill"
 IMAGE = re.compile(rf"{re.escape(REPOSITORY)}@sha256:(REPLACE_WITH_SEALED_IMAGE_DIGEST|[0-9a-f]{{64}})")
 SOURCE_SHA = re.compile(r"REPLACE_WITH_MERGED_SHA|[0-9a-f]{40}")
 AMENDMENT_SHA = re.compile(r"REPLACE_WITH_APPROVED_AMENDMENT_SHA256|[0-9a-f]{64}")
+#: The amendment-2 manifest prepare wrote on 2026-12-05, approved by Tobias that day.
+APPROVED_MANIFEST_SHA256 = "c8d15427e81183551c60b61d22927a1f87a75831b4ca4041ce2990e33367b9ed"
 INTERPRETER = {"prepare": "scoring", "inference": "model", "scoring": "model", "lucas": "model"}
 CALL = re.compile(r"/opt/venvs/(model|scoring)/bin/python -u /opt/imintengine/(scripts/\w+\.py)(.*)")
 #: The ice namespace's ResourceQuota (Tobias 2026-12-05).
@@ -151,6 +153,12 @@ def test_pins_are_filled_in_order_never_half():
     image_pinned = "REPLACE_WITH" not in image
     assert image_pinned == ("REPLACE_WITH" not in source)
     assert image_pinned or "REPLACE_WITH" in amendment
+
+
+def test_inference_and_scoring_run_only_the_approved_manifest():
+    """Tobias approved the prepare Job's manifest on 2026-12-05 (task 0186); no other digest runs."""
+    for name in ("inference", "scoring"):
+        assert env(load(name))["MANIFEST_SHA256"] == APPROVED_MANIFEST_SHA256, name
 
 
 def test_data_is_read_only_at_the_frozen_paths_except_one_new_subpath():
