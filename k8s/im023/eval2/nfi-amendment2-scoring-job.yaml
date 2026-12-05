@@ -29,7 +29,8 @@
 # opened with "x". Root, because nfi/ is root:root 0755. CPU only.
 # Pinned 2026-12-05 (task 0185): the image build-pipeline-images published and signed
 # for 5ee2f62 (run 47520322170), and that commit.
-# Placeholder: REPLACE_WITH_APPROVED_AMENDMENT_SHA256 (after prepare, on Tobias's approval).
+# The amendment manifest digest from the prepare Job (2026-12-05), approved
+# by Tobias on 2026-12-05 (task 0186).
 # Not applied by the author:
 #   kubectl --context ice create --dry-run=server -f <this file>
 apiVersion: batch/v1
@@ -92,7 +93,7 @@ spec:
           env:
             - {name: MANIFEST, value: /cephfs/nfi/im023_amendment2_2026-12-05/freeze/manifest.json}
             # The prepare Job's manifest digest, once Tobias has approved it.
-            - {name: MANIFEST_SHA256, value: REPLACE_WITH_APPROVED_AMENDMENT_SHA256}
+            - {name: MANIFEST_SHA256, value: c8d15427e81183551c60b61d22927a1f87a75831b4ca4041ce2990e33367b9ed}
             - {name: HOME, value: /scratch}
             - {name: TMPDIR, value: /scratch}
             - {name: XDG_CACHE_HOME, value: /scratch/.cache}
