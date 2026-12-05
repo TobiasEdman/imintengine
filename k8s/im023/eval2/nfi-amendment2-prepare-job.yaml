@@ -2,14 +2,19 @@
 # IM-023 amendment 2 to the 2026-10-27 NFI freeze, TESSERA f5 and the
 # Prithvi-600M pair (docs/experiments/class-separability/retrain_five_forest.md,
 # "Tillägg 2, förregistrerat"): prepare. scripts/prepare_nfi_amendment_f5.py
-# refuses a missing checkpoint (every one named) before it hashes anything,
-# verifies the original freeze by its pinned digest (manifest, holdout and
-# training parquets, every frozen tile: a changed or missing tile refuses the
-# run and every such tile is listed), pins the six cells' checkpoints (r4 must
-# be the frozen tessera_r4), backbones, input contracts and temporal frames,
+# refuses a missing checkpoint or a missing amendment-1 manifest (every one
+# named) before it hashes anything, verifies amendment 1's manifest by its
+# approved digest, pinned in code, and the original freeze by its pinned
+# digest (manifest, holdout and training parquets, every frozen tile: a
+# changed or missing tile refuses the run and every such tile is listed),
+# pins the six cells' checkpoints (main, control and r4 must be the ones
+# amendment 1's manifest pins, r4 also the frozen tessera_r4, and TESSERA f5
+# the pre-registered sha256), backbones, input contracts and temporal frames,
 # the protocol constants, the amendment's source and the sealed runtime, and
-# writes one new manifest. No inference, no scoring. Amendment 1's manifest
-# and directories are never read or written.
+# writes one new manifest recording amendment 1's digest. No inference, no
+# scoring. Amendment 1's manifest is read, never written; amendment 1's other
+# files are neither. On ice it must be a byte-identical copy at amendment 1's
+# path, or prepare refuses.
 #
 # Runtime: the sealed ladder-crop-distill image rebuilt at amendment 2's
 # merged commit: the base and locked environments of the freeze's image, new
@@ -64,6 +69,7 @@ spec:
               echo "=== IM-023 amendment 2 prepare — $(date -u) ==="
               /opt/venvs/scoring/bin/python -u /opt/imintengine/scripts/prepare_nfi_amendment_f5.py \
                 --base-manifest /cephfs/nfi/nfi_holdout_freeze_2026-10-27/manifest.json \
+                --amendment1-manifest /cephfs/nfi/im023_amendment_2026-11-06/freeze/manifest.json \
                 --checkpoint-f5 /cephfs/checkpoints/im023/tessera_f5/best_model.pt \
                 --checkpoint-main /cephfs/checkpoints/im023/tessera_b28/best_model.pt \
                 --checkpoint-control /cephfs/checkpoints/im023/tessera_control/best_model.pt \

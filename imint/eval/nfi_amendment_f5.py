@@ -4,8 +4,10 @@ Tobias 2026-12-05 (docs/experiments/class-separability/retrain_five_forest.md,
 "Tillägg 2, förregistrerat"): a second amendment to the same freeze, with
 its own protocol id, manifest, cells and code pin, built as amendment 1
 (``imint.eval.nfi_amendment``), which is left untouched. Six cells, all
-re-inferred here with one code pin and one sealed image: TESSERA f5, main,
-control and R4 (R4 must still be the frozen ``tessera_r4`` checkpoint), and
+re-inferred here with one code pin and one sealed image: TESSERA f5 (the
+pre-registered checkpoint, its sha256 pinned here), main, control and R4
+(amendment 1's checkpoints, read from amendment 1's manifest by its approved
+digest; R4 must still be the frozen ``tessera_r4`` checkpoint), and
 Prithvi-600M f5 with its 28-class control.
 
 Amendment 1's binding, rules and runtime checks are imported, not copied:
@@ -29,16 +31,27 @@ import pandas as pd
 
 from imint.eval.fieldtruth import NFI_KEY, evaluation_runtime_identity, sha256_file
 from imint.eval.nfi_amendment import (
-    AMENDMENT_SCHEMA, AMENDMENT_SOURCE_FILES as AMENDMENT_1_SOURCE_FILES, BASE_MANIFEST_SHA256,
-    BASE_R4_CELL, CELL_HEAD, _HEX40, _HEX64, _IMAGE_REF, _matches, bind_base, sealed_runtime,
+    AMENDMENT_CELLS as AMENDMENT_1_CELLS, AMENDMENT_SCHEMA,
+    AMENDMENT_SOURCE_FILES as AMENDMENT_1_SOURCE_FILES, BASE_MANIFEST_SHA256, BASE_R4_CELL,
+    CELL_HEAD, _HEX40, _HEX64, _IMAGE_REF, _matches, bind_base, sealed_runtime,
+    validate_amendment_structure as validate_amendment_1_structure,
 )
 
 AMENDMENT_PROTOCOL_ID = "nfi-freeze-2026-10-27-amendment-im023-f5-v1"
 
+#: The approved digest of amendment 1's manifest (k8s/im023/eval/nfi-amendment-inference-job.yaml),
+#: whose main, control and r4 checkpoints amendment 2's must be.
+AMENDMENT_1_MANIFEST_SHA256 = "40318a71e8c01edd302e4fafbac8ea660a530a22a7e6eb124b86395c3208ce97"
+#: TESSERA f5's checkpoint, pre-registered in "Tillägg 2, förregistrerat".
+TESSERA_F5_CHECKPOINT_SHA256 = "b5f8b3b8a9a2fb6edc174cba05ecca600eaa29fe750967225683705fb2a185ee"
+
 #: Cell -> number of classes of its hard head.
 AMENDMENT_CELLS = {"im023_f5": 29, "im023_main": 29, "im023_control": 28, "r4": 28,
                    "im023_prithvi_f5": 29, "im023_prithvi_control": 28}
-#: Cell -> the frozen cell whose backbone and crop it shares.
+#: Cell -> the frozen cell whose backbone and crop prepare copies into it. Both
+#: Prithvi cells copy prithvi600m_r4's, so the pair shares backbone and crop by
+#: construction; of the pair's recipe, prepare compares only what it reads from
+#: the two checkpoints: input contract and temporal frames.
 BACKBONE_CELL = {"im023_f5": BASE_R4_CELL, "im023_main": BASE_R4_CELL,
                  "im023_control": BASE_R4_CELL, "r4": BASE_R4_CELL,
                  "im023_prithvi_f5": "prithvi600m_r4", "im023_prithvi_control": "prithvi600m_r4"}
@@ -99,6 +112,7 @@ def validate_amendment_structure(amendment: dict) -> None:
             or not isinstance(base.get("manifest_path"), str)
             or not _matches(_HEX64, base.get("holdout_sha256"))
             or type(base.get("holdout_observations")) is not int
+            or amendment.get("amendment_1", {}).get("manifest_sha256") != AMENDMENT_1_MANIFEST_SHA256
             or set(cells) != set(AMENDMENT_CELLS)
             or not AMENDMENT_SOURCE_FILES <= set(amendment.get("source_sha256", {}))):
         raise ValueError("incomplete amendment identity, base, roster, source or protocol")
@@ -124,6 +138,20 @@ def validate_amendment_structure(amendment: dict) -> None:
             or not _matches(_HEX64, runtime.get("runtime_manifest", {}).get("sha256"))
             or not isinstance(runtime.get("runtime_manifest", {}).get("path"), str)):
         raise ValueError("incomplete amendment runtime identity")
+
+
+def load_amendment_1(manifest_path: str | Path) -> dict:
+    """Amendment 1's manifest by its approved digest and amendment 1's own
+    structure check; never its runtime, holdout or tiles: amendment 2 reads
+    only the checkpoints amendment 1 pinned."""
+    payload = Path(manifest_path).read_bytes()
+    digest = hashlib.sha256(payload).hexdigest()
+    if digest != AMENDMENT_1_MANIFEST_SHA256:
+        raise ValueError("amendment 1's manifest differs from its approved SHA256")
+    amendment_1 = json.loads(payload)
+    validate_amendment_1_structure(amendment_1)
+    amendment_1["_manifest_sha256"] = digest
+    return amendment_1
 
 
 def load_amended_holdout(

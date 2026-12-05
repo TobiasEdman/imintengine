@@ -31,8 +31,15 @@ rule) and pe/pf/pb/pc (Prithvi f5 and control, hard / share rule):
 
 An undefined interval draws no conclusion and is reported as such.
 
+With ``--amendment1-inference-dir`` (amendment 1's published dumps; the Job
+always passes it), both reports also say, per cell, whether main's,
+control's and R4's prediction_sha256 equals amendment 1's, read from
+amendment 1's dump metadata only. "Tillägg 2, förregistrerat": reported,
+conditions nothing; it enters no verdict.
+
     /opt/venvs/model/bin/python /opt/imintengine/scripts/score_nfi_amendment_f5.py primary \
         --amendment-manifest M --expected-amendment-sha256 S --dump-dir D \
+        --amendment1-inference-dir /cephfs/nfi/im023_amendment_2026-11-06/inference \
         --nmd2023 /cephfs/nmd2023/NMD2023bas_v2_1.tif \
         --nmd2018 /cephfs/nmd/nmd2018bas_ogeneraliserad_v1_1.tif --out primary.json
     /opt/venvs/model/bin/python /opt/imintengine/scripts/score_nfi_amendment_f5.py mixed ... --out mixed.json
@@ -40,6 +47,7 @@ An undefined interval draws no conclusion and is reported as such.
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import sys
 
@@ -51,11 +59,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from imint.eval.fieldtruth import restrict_to_frozen
 from imint.eval.nfi_amendment import (
-    BLANDSKOG, GRANSKOG, TALLSKOG, contorta_share, derive_barrblandskog, dump_name,
-    total_volume, verify_amendment_dump,
+    AMENDMENT_PROTOCOL_ID as AMENDMENT_1_PROTOCOL_ID, BLANDSKOG, GRANSKOG, TALLSKOG, _HEX64,
+    _matches, contorta_share, derive_barrblandskog, dump_name, total_volume, verify_amendment_dump,
 )
 from imint.eval.nfi_amendment_f5 import (
-    AMENDMENT_CELLS, PRITHVI_PAIR, load_amended_holdout, verify_amendment_source,
+    AMENDMENT_1_CELLS, AMENDMENT_CELLS, PRITHVI_PAIR, load_amended_holdout, verify_amendment_source,
 )
 import score_nfi_amendment as amendment1
 from race_rigor_stats import block_ids
@@ -96,6 +104,36 @@ def load_scored_cells(args) -> tuple[pd.DataFrame, dict, dict, dict, dict[str, p
         cells[cell] = selected
         hashes[cell] = dump.attrs["authenticated_sha256"]
     return holdout, amendment, base, runtime_identity, cells, hashes
+
+
+def amendment_1_predictions(directory: Path, amendment: dict, hashes: dict) -> dict:
+    """Per cell of amendment 1's (main, control, r4): whether this amendment's
+    prediction_sha256 equals amendment 1's. Descriptive, never a verdict.
+
+    The digest covers the whole dump, fraction shares included: equal means
+    identical predictions, unequal does not by itself mean the hard classes
+    differ. Reads only amendment 1's dump metadata, and refuses one that is
+    missing or is not amendment 1's dump of the same checkpoint for that cell.
+    """
+    records, problems = {}, []
+    for cell in sorted(AMENDMENT_1_CELLS):
+        path = directory / (dump_name(cell) + ".meta.json")
+        if not path.is_file():
+            problems.append(f"missing: {path}")
+            continue
+        meta = json.loads(path.read_text())
+        if (meta.get("cell") != cell or meta.get("amendment_protocol_id") != AMENDMENT_1_PROTOCOL_ID
+                or meta.get("holdout_manifest_sha256") != amendment["amendment_1"]["manifest_sha256"]
+                or meta.get("checkpoint_sha256") != amendment["cells"][cell]["checkpoint"]["sha256"]
+                or not _matches(_HEX64, meta.get("prediction_sha256"))):
+            problems.append(f"not amendment 1's dump of this {cell} checkpoint: {path}")
+            continue
+        records[cell] = {"amendment_1_prediction_sha256": meta["prediction_sha256"],
+                         "prediction_sha256": hashes[cell],
+                         "prediction_sha256_equal": meta["prediction_sha256"] == hashes[cell]}
+    if problems:
+        raise ValueError("amendment 1's dump metadata refused:\n" + "\n".join(problems))
+    return records
 
 
 def paired_condition(report: dict, treated: str, control: str) -> dict:
@@ -183,6 +221,7 @@ def evaluate(truth: dict[str, np.ndarray], labels: dict[str, np.ndarray], blocks
                      [pure_cost[cls]["holds"] for cls in PURE]))}
     reading_3 = {"barrblandskog": interval("barrblandskog", "e", "a")}
     reading_3["barrblandskog"]["better"] = wholly_above_zero(reading_3["barrblandskog"]["interval"])
+    reading_3["barrblandskog"]["worse"] = wholly_below_zero(reading_3["barrblandskog"]["interval"])
     for cls in PURE:
         reading_3[cls] = interval(cls, "e", "a")
         reading_3[cls]["cost"] = wholly_below_zero(reading_3[cls]["interval"])
@@ -206,10 +245,13 @@ def evaluate(truth: dict[str, np.ndarray], labels: dict[str, np.ndarray], blocks
 def verdicts(evaluation: dict, condition_3: dict) -> dict:
     """Readings 2, 3 and 6. Reading 2 keeps amendment 1's rule: an undefined
     bound is a condition not met. Readings 3 and 6 draw no conclusion from an
-    undefined interval unless another interval already decides them."""
+    undefined interval unless another interval already decides them. Reading
+    3's barrblandskog interval that spans 0 shows no difference, which is not
+    the same as f5 being worse (wholly below 0)."""
     r2 = evaluation["reading_2"]
     derive = amendment1._kleene_all([r2["condition_1"]["holds"], r2["condition_2"]["holds"]])
     r3 = evaluation["reading_3"]
+    barr = r3["barrblandskog"]
     cost = amendment1._kleene_any([r3[cls]["cost"] for cls in PURE])
     r6 = evaluation["reading_6"]
     good = amendment1._kleene_all([r6["condition_1"]["holds"], r6["condition_2"]["holds"],
@@ -217,8 +259,8 @@ def verdicts(evaluation: dict, condition_3: dict) -> dict:
     return {
         "reading_2_barrblandskog": "derive_from_shares" if derive is True else "keep_class",
         "reading_3": {
-            "barrblandskog": {True: "better", False: "not_better",
-                              None: "no_conclusion"}[r3["barrblandskog"]["better"]],
+            "barrblandskog": ("no_conclusion" if barr["better"] is None else "better" if barr["better"]
+                              else "worse" if barr["worse"] else "no_difference_shown"),
             "pure_classes": {True: "cost", False: "no_cost_shown", None: "no_conclusion"}[cost]},
         "reading_6_prithvi_f5": {True: "good_results", False: "not_good_results",
                                  None: "no_conclusion"}[good],
@@ -269,11 +311,17 @@ def main() -> None:
         p.add_argument("--expected-amendment-sha256", required=True,
                        help="amendment digest approved at go/no-go")
         p.add_argument("--dump-dir", type=Path, required=True)
+        p.add_argument("--amendment1-inference-dir", type=Path,
+                       help="amendment 1's published dumps: report whether main, control and r4 "
+                            "predict as there (descriptive)")
         p.add_argument("--nmd2023", type=Path, required=True)
         p.add_argument("--nmd2018", type=Path)
         p.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
     holdout, amendment, base, runtime_identity, cells, hashes = load_scored_cells(args)
+    # Before any sampling or bootstrap, so a refused input costs nothing.
+    as_in_amendment_1 = (None if args.amendment1_inference_dir is None
+                         else amendment_1_predictions(args.amendment1_inference_dir, amendment, hashes))
     baselines = amendment1.sample_baselines(holdout, base, args)
     if args.analysis == "primary":
         report = primary_report(holdout, cells, baselines, base["protocol"], amendment["protocol"])
@@ -281,7 +329,8 @@ def main() -> None:
         report = mixed_report(holdout, cells, amendment1.common_coverage(baselines),
                               amendment["protocol"],
                               prithvi_condition_3(holdout, cells, baselines, base["protocol"]))
-    report.update(amendment1.provenance(amendment, runtime_identity, hashes))
+    report.update(amendment1.provenance(amendment, runtime_identity, hashes),
+                  amendment_1_predictions=as_in_amendment_1)
     amendment1.write_report(args.out, report)
 
 

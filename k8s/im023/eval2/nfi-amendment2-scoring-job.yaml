@@ -10,7 +10,15 @@
 #                  and reading 6's condition 3;
 #   mixed.json   - moment 5: readings 2, 3 and 6 with their intervals and
 #                  verdicts, and the contorta sensitivity (reading 4).
+# Both also report, per cell, whether main's, control's and R4's
+# prediction_sha256 equals amendment 1's (read from amendment 1's published
+# dump metadata, never written): descriptive, it conditions nothing.
 # No per-plot rows are written; the log prints sizes and digests only.
+#
+# Before either analysis, the Job refuses both when any of the six dumps or
+# their metadata, or amendment 1's dump metadata for main, control or r4, is
+# missing, every one named: on ice amendment 1's dumps' metadata must be
+# copied byte-identically to amendment 1's inference path.
 #
 # Runtime: the sealed image the prepare Job recorded (see
 # nfi-amendment2-prepare-job.yaml), under the model interpreter (NMD sampling
@@ -52,12 +60,27 @@ spec:
             - |
               set -euo pipefail
               OUT=/cephfs/nfi/im023_amendment2_2026-12-05/scoring
+              DUMPS=/cephfs/nfi/im023_amendment2_2026-12-05/inference
+              AMENDMENT1_DUMPS=/cephfs/nfi/im023_amendment_2026-11-06/inference
               echo "=== IM-023 amendment 2 scoring — $(date -u) ==="
+              /usr/local/bin/python - "$DUMPS" "$AMENDMENT1_DUMPS" <<'INPUTS'
+              import os, sys
+              dumps, first = sys.argv[1], sys.argv[2]
+              cells = ["im023_f5", "im023_main", "im023_control", "r4", "im023_prithvi_f5", "im023_prithvi_control"]
+              files = [os.path.join(dumps, f"nfi-amendment-per-plot-{cell}.parquet{suffix}")
+                       for cell in cells for suffix in ("", ".meta.json")]
+              files += [os.path.join(first, f"nfi-amendment-per-plot-{cell}.parquet.meta.json")
+                        for cell in ("im023_main", "im023_control", "r4")]
+              missing = [path for path in files if not os.path.isfile(path)]
+              if missing:
+                  sys.exit(f"refusing both analyses; {len(missing)} of {len(files)} inputs missing:\n" + "\n".join(missing))
+              print(f"inputs: {len(files)} dump files present")
+              INPUTS
               chmod 0755 "$OUT"
               for ANALYSIS in primary mixed; do
                 /opt/venvs/model/bin/python -u /opt/imintengine/scripts/score_nfi_amendment_f5.py "$ANALYSIS" \
                   --amendment-manifest "$MANIFEST" --expected-amendment-sha256 "$MANIFEST_SHA256" \
-                  --dump-dir /cephfs/nfi/im023_amendment2_2026-12-05/inference \
+                  --dump-dir "$DUMPS" --amendment1-inference-dir "$AMENDMENT1_DUMPS" \
                   --nmd2023 /cephfs/nmd2023/NMD2023bas_v2_1.tif \
                   --nmd2018 /cephfs/nmd/nmd2018bas_ogeneraliserad_v1_1.tif \
                   --out "$OUT/$ANALYSIS.json"

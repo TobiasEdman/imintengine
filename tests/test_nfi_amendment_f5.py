@@ -87,9 +87,15 @@ def stub_checkpoint_metadata(monkeypatch, *, classes=None, contract=None, frames
     monkeypatch.setattr(prepare, "checkpoint_metadata", metadata)
 
 
+def write_amendment_1(freeze, monkeypatch, manifest: dict) -> None:
+    """Amendment 1's manifest at its path, its digest the approved one."""
+    freeze.amendment_1.write_text(json.dumps(manifest))
+    monkeypatch.setattr(f5, "AMENDMENT_1_MANIFEST_SHA256", sha256_file(freeze.amendment_1))
+
+
 @pytest.fixture
 def freeze(tmp_path, monkeypatch):
-    """A freeze, the six checkpoints and the stubs prepare needs."""
+    """A freeze, amendment 1's manifest, the six checkpoints and the stubs prepare needs."""
     held = plots(["pine", "spruce", "barr", "bland", "lov", "none"], tiles=["t0", "t1"])
     base_path = base_freeze(tmp_path, held)
     digest = sha256_file(base_path)
@@ -101,12 +107,23 @@ def freeze(tmp_path, monkeypatch):
     for name, path in checkpoints.items():
         if name != "r4":
             path.write_bytes(f"{name} checkpoint".encode())
+    monkeypatch.setattr(prepare, "TESSERA_F5_CHECKPOINT_SHA256", sha256_file(checkpoints["im023_f5"]))
     stub_checkpoint_metadata(monkeypatch)
-    return types.SimpleNamespace(tmp=tmp_path, base=base_path, held=held, checkpoints=checkpoints)
+    # Amendment 1, prepared on the same freeze from main, control and r4.
+    monkeypatch.setattr(prepare1, "checkpoint_metadata", lambda cells, python: {
+        n: {"num_classes": na.AMENDMENT_CELLS[n], "fraction_head": True,
+            "input_contract": dict(CONTRACT)} for n in cells})
+    first = prepare1.build_manifest(
+        base_path, {n: checkpoints[n] for n in na.AMENDMENT_CELLS},
+        runtime_manifest=RUNTIME_MANIFEST, runtime_image=IMAGE, source_git_sha=SOURCE_SHA)
+    namespace = types.SimpleNamespace(tmp=tmp_path, base=base_path, held=held, checkpoints=checkpoints,
+                                      amendment_1=tmp_path / "amendment1.json")
+    write_amendment_1(namespace, monkeypatch, first)
+    return namespace
 
 
 def build(freeze, checkpoints=None) -> dict:
-    return prepare.build_manifest(freeze.base, checkpoints or freeze.checkpoints,
+    return prepare.build_manifest(freeze.base, freeze.amendment_1, checkpoints or freeze.checkpoints,
                                   runtime_manifest=RUNTIME_MANIFEST, runtime_image=IMAGE,
                                   source_git_sha=SOURCE_SHA)
 
@@ -120,7 +137,8 @@ def write_amendment(freeze, manifest: dict | None = None) -> tuple[Path, str]:
 
 def prepare_argv(freeze, out: Path, checkpoints=None) -> list[str]:
     paths = checkpoints or freeze.checkpoints
-    argv = ["prepare", "--base-manifest", str(freeze.base)]
+    argv = ["prepare", "--base-manifest", str(freeze.base),
+            "--amendment1-manifest", str(freeze.amendment_1)]
     for flag, name in prepare.CHECKPOINT_FLAGS.items():
         argv += [flag, str(paths[name])]
     return argv + ["--runtime-image", IMAGE, "--runtime-manifest", str(RUNTIME_MANIFEST),
@@ -174,6 +192,8 @@ def test_amendment_binds_the_same_frozen_holdout(freeze):
     pd.testing.assert_frame_equal(holdout, frozen)
     assert amendment["protocol_id"] == f5.AMENDMENT_PROTOCOL_ID
     assert amendment["cells"]["r4"]["checkpoint"] == base["cells"]["tessera_r4"]["checkpoint"]
+    assert amendment["amendment_1"] == {"manifest_path": str(freeze.amendment_1.resolve()),
+                                        "manifest_sha256": f5.AMENDMENT_1_MANIFEST_SHA256}
     assert {n: c["num_classes"] for n, c in amendment["cells"].items()} == f5.AMENDMENT_CELLS
     assert {n: c["backbone"] for n, c in amendment["cells"].items()} == {
         n: "prithvi_600m" if n in f5.PRITHVI_PAIR else "tessera_v1" for n in f5.AMENDMENT_CELLS}
@@ -185,16 +205,11 @@ def test_amendment_binds_the_same_frozen_holdout(freeze):
     assert f5.verify_amendment_source(amendment, environment="model")["source_git_sha"] == SOURCE_SHA
 
 
-def test_the_two_amendments_refuse_each_others_manifests(freeze, monkeypatch):
+def test_the_two_amendments_refuse_each_others_manifests(freeze):
     second = build(freeze)
     with pytest.raises(ValueError, match="incomplete amendment identity"):
         na.validate_amendment_structure(second)
-    monkeypatch.setattr(prepare1, "checkpoint_metadata", lambda cells, python: {
-        n: {"num_classes": na.AMENDMENT_CELLS[n], "fraction_head": True,
-            "input_contract": dict(CONTRACT)} for n in cells})
-    first = prepare1.build_manifest(
-        freeze.base, {n: freeze.checkpoints[n] for n in na.AMENDMENT_CELLS},
-        runtime_manifest=RUNTIME_MANIFEST, runtime_image=IMAGE, source_git_sha=SOURCE_SHA)
+    first = json.loads(freeze.amendment_1.read_text())
     with pytest.raises(ValueError, match="incomplete amendment identity"):
         f5.validate_amendment_structure(first)
 
@@ -208,6 +223,8 @@ def test_the_two_amendments_refuse_each_others_manifests(freeze, monkeypatch):
     (lambda m: m["source_sha256"].pop("scripts/score_nfi_amendment_f5.py"),
      "incomplete amendment identity"),
     (lambda m: m["base"].update(manifest_sha256="2" * 64), "incomplete amendment identity"),
+    (lambda m: m["amendment_1"].update(manifest_sha256="3" * 64), "incomplete amendment identity"),
+    (lambda m: m.pop("amendment_1"), "incomplete amendment identity"),
     (lambda m: m["cells"]["im023_f5"].update(num_classes=28), "incomplete amendment cell: im023_f5"),
     (lambda m: m["cells"]["im023_prithvi_f5"].pop("num_temporal_frames"),
      "incomplete amendment cell: im023_prithvi_f5"),
@@ -254,19 +271,29 @@ def test_changed_runtime_or_source_fails_consumers(freeze, monkeypatch):
 
 # ── prepare ──────────────────────────────────────────────────────────────────
 
-def test_prepare_refuses_missing_checkpoints_before_hashing_any_tile(freeze, monkeypatch):
-    """Not every checkpoint may be on ice yet: name all, hash nothing, write nothing."""
-    freeze.checkpoints["im023_prithvi_f5"].unlink()
-    freeze.checkpoints["im023_f5"].unlink()
+def test_prepare_refuses_missing_inputs_before_hashing_any_tile(freeze, monkeypatch):
+    """Not every input may be on ice yet: name all, hash nothing, write nothing."""
+    first = freeze.amendment_1.read_bytes()
+    freeze.amendment_1.unlink()
 
     def hashed(tiles):
         raise AssertionError("tiles hashed before the roster was complete")
     monkeypatch.setattr(prepare, "refuse_changed_tiles", hashed)
     out = freeze.tmp / "amendment2"
     monkeypatch.setattr(sys, "argv", prepare_argv(freeze, out))
+    with pytest.raises(ValueError, match="amendment 1's manifest missing: ") as refused:
+        prepare.main()
+    assert "checkpoints missing" not in str(refused.value)
+    freeze.checkpoints["im023_prithvi_f5"].unlink()
+    freeze.checkpoints["im023_f5"].unlink()
     with pytest.raises(ValueError, match="2 of 6 checkpoints missing") as refused:
         prepare.main()
     assert "im023_f5: " in str(refused.value) and "im023_prithvi_f5: " in str(refused.value)
+    assert f"amendment 1's manifest missing: {freeze.amendment_1}" in str(refused.value)
+    freeze.amendment_1.write_bytes(first)
+    with pytest.raises(ValueError, match="2 of 6 checkpoints missing") as refused:
+        prepare.main()
+    assert "amendment 1's manifest" not in str(refused.value)
     assert not out.exists()
 
 
@@ -280,6 +307,55 @@ def test_prepare_refuses_changed_tiles_and_an_existing_output(freeze, monkeypatc
     out.mkdir()
     with pytest.raises(ValueError, match="never overwrite"):
         prepare.main()
+
+
+def test_amendment_1_and_tessera_f5_pins_are_the_approved_digests():
+    """Pinned in code, not read from ice: amendment 1's approved manifest
+    digest (its Jobs') and TESSERA f5's pre-registered checkpoint."""
+    yaml = pytest.importorskip("yaml")
+    job = yaml.safe_load((ROOT / "k8s/im023/eval/nfi-amendment-inference-job.yaml").read_text())
+    pinned = {e["name"]: e["value"] for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert f5.AMENDMENT_1_MANIFEST_SHA256 == pinned["MANIFEST_SHA256"] == (
+        "40318a71e8c01edd302e4fafbac8ea660a530a22a7e6eb124b86395c3208ce97")
+    assert f5.TESSERA_F5_CHECKPOINT_SHA256 == prepare.TESSERA_F5_CHECKPOINT_SHA256 == (
+        "b5f8b3b8a9a2fb6edc174cba05ecca600eaa29fe750967225683705fb2a185ee")
+    preregistered = (ROOT / "docs/experiments/class-separability/retrain_five_forest.md").read_text()
+    assert f"`{f5.TESSERA_F5_CHECKPOINT_SHA256[:8]}…`" in preregistered
+    assert set(f5.AMENDMENT_1_CELLS) == {"im023_main", "im023_control", "r4"}
+
+
+def test_prepare_refuses_an_amendment_1_manifest_unapproved_or_incomplete(freeze, monkeypatch):
+    first = json.loads(freeze.amendment_1.read_text())
+    monkeypatch.setattr(f5, "AMENDMENT_1_MANIFEST_SHA256", "0" * 64)
+    with pytest.raises(ValueError, match="amendment 1's manifest differs from its approved SHA256"):
+        build(freeze)
+    # Approved bytes that are not amendment 1's: its own structure check refuses them.
+    write_amendment_1(freeze, monkeypatch, dict(first, protocol_id=f5.AMENDMENT_PROTOCOL_ID))
+    with pytest.raises(ValueError, match="incomplete amendment identity"):
+        build(freeze)
+
+
+@pytest.mark.parametrize("name", ["im023_main", "im023_control", "r4"])
+def test_prepare_refuses_main_control_or_r4_other_than_amendment_1s(freeze, monkeypatch, name):
+    """Tillägg 2: main, control and r4 "med tillägg 1:s checkpoints"."""
+    first = json.loads(freeze.amendment_1.read_text())
+    first["cells"][name]["checkpoint"]["sha256"] = "7" * 64
+    write_amendment_1(freeze, monkeypatch, first)
+    with pytest.raises(ValueError, match=rf"checkpoints other than amendment 1's: \['{name}'\]"):
+        build(freeze)
+
+
+def test_prepare_refuses_a_stale_copy_of_an_amendment_1_checkpoint(freeze):
+    stale = freeze.tmp / "stale_main.pt"
+    stale.write_bytes(b"an older im023_main checkpoint")
+    with pytest.raises(ValueError, match=r"checkpoints other than amendment 1's: \['im023_main'\]"):
+        build(freeze, dict(freeze.checkpoints, im023_main=stale))
+
+
+def test_prepare_refuses_a_tessera_f5_other_than_the_preregistered(freeze, monkeypatch):
+    monkeypatch.setattr(prepare, "TESSERA_F5_CHECKPOINT_SHA256", f5.TESSERA_F5_CHECKPOINT_SHA256)
+    with pytest.raises(ValueError, match="im023_f5 checkpoint is not the pre-registered TESSERA f5"):
+        build(freeze)
 
 
 def test_prepare_refuses_a_foreign_r4_and_another_roster(freeze):
@@ -438,11 +514,18 @@ def test_reading_3_better_cost_and_no_difference_on_degenerate_intervals():
     assert r3["barrblandskog"]["interval"] == [0.0, 0.0]
     assert r3["barrblandskog"]["interval_quantiles"] == [0.025, 0.975]
     assert r3["barrblandskog"]["better"] is False and r3["tallskog"]["cost"] is False
-    assert same["verdict"]["reading_3"] == {"barrblandskog": "not_better", "pure_classes": "no_cost_shown"}
+    assert r3["barrblandskog"]["worse"] is False
+    assert same["verdict"]["reading_3"] == {"barrblandskog": "no_difference_shown",
+                                            "pure_classes": "no_cost_shown"}
     # Main misses barrblandskog, f5 finds it: the interval is wholly above 0.
     better = mixed(im023_main__hard=NO_28)
     assert better["primary"]["reading_3"]["barrblandskog"]["interval"] == [1.0, 1.0]
     assert better["verdict"]["reading_3"]["barrblandskog"] == "better"
+    # f5 misses barrblandskog, main finds it: wholly below 0, worse, not "no difference".
+    worse = mixed(im023_f5__hard=NO_28)
+    assert worse["primary"]["reading_3"]["barrblandskog"]["interval"] == [-1.0, -1.0]
+    assert worse["primary"]["reading_3"]["barrblandskog"]["worse"] is True
+    assert worse["verdict"]["reading_3"]["barrblandskog"] == "worse"
     # f5 predicts 28 on a pure pine stand main calls tallskog: a cost.
     kinds = KINDS + ["pine"]
     cost = mixed(kinds=kinds, im023_f5__hard=PERFECT + [28],
@@ -476,23 +559,76 @@ def test_reading_3_draws_no_conclusion_from_an_undefined_interval():
 
 
 def test_reading_3_uses_two_sided_quantiles_of_the_shared_draws():
-    held = plots(KINDS, blocks=6)
+    """Eight blocks, main finding barrblandskog in four: F1(e) - F1(a) =
+    1 - 2k/(k + 8) for k ~ Bin(8, 1/2) found blocks drawn. P(k >= 7) = 3.5 %
+    lies between 2.5 % and 5 %, so the two quantile pairs fall on different k:
+    2.5/97.5 % give [1/15, 7/9] (k = 7, 1), 5/95 % give [1/7, 3/5] (k = 6, 2)."""
+    held = plots(KINDS, blocks=8)
     hard, share = roster()
     cells = {n: cell(held, hard[n], share[n]) for n in f5.AMENDMENT_CELLS}
-    # Main finds barrblandskog in three of six blocks: unequal blocks.
-    found = (held["PlotID"] == 3) & held["TractID"].isin([1, 2, 3])
+    found = (held["PlotID"] == 3) & held["TractID"].isin([1, 2, 3, 4])
     cells["im023_main"].loc[(held["PlotID"] == 3) & ~found, "model_pred"] = 1
     report = score.mixed_report(held, cells, np.ones(len(held), bool), f5.AMENDMENT_PROTOCOL, HOLDS)
     blocks = score.block_ids(score.tract_block_frame(held), 50)
     volume = na.total_volume(held) > 0
     truth = na.derive_barrblandskog(held, species_fraction=0.7)[volume]
-    sample = np.random.default_rng(20260818).integers(0, 6, size=(10000, 6))
+    sample = np.random.default_rng(20260818).integers(0, 8, size=(10000, 8))
     draws = score1.block_f1_draws(truth, {k: cells[c]["model_pred"].to_numpy()[volume] == 28
                                           for k, c in (("e", "im023_f5"), ("a", "im023_main"))},
                                   blocks[volume], sample)
-    expected = np.quantile(draws["e"] - draws["a"], [0.025, 0.975]).tolist()
-    assert report["primary"]["reading_3"]["barrblandskog"]["interval"] == pytest.approx(expected)
-    assert expected[0] < expected[1]
+    two_sided = np.quantile(draws["e"] - draws["a"], [0.025, 0.975]).tolist()
+    one_sided = np.quantile(draws["e"] - draws["a"], [0.05, 0.95]).tolist()
+    assert two_sided == pytest.approx([1 / 15, 7 / 9]) and one_sided == pytest.approx([1 / 7, 3 / 5])
+    interval = report["primary"]["reading_3"]["barrblandskog"]["interval"]
+    assert interval == pytest.approx(two_sided)
+    assert interval[0] != pytest.approx(one_sided[0]) and interval[1] != pytest.approx(one_sided[1])
+
+
+def straddling() -> dict:
+    """Moment 5 on six blocks where each two-sided interval of readings 3 and
+    6 spans 0: f5 beats its comparator in blocks 1-3 and loses in 4-6, or
+    the reverse, symmetrically (equal point estimates).
+
+    e (TESSERA f5) and pe (Prithvi f5) find barrblandskog in blocks 1-3 only,
+    a (main) and pc (Prithvi control, share rule) in 4-6 only; e and pe miss
+    pure pine and spruce in blocks 1-3, a and pb in 4-6.
+    """
+    held = plots(KINDS, blocks=6)
+    hard, share = roster()
+    cells = {n: cell(held, hard[n], share[n]) for n in f5.AMENDMENT_CELLS}
+    first, second = held["TractID"] <= 3, held["TractID"] > 3
+    barr, pure = held["PlotID"] == 3, held["PlotID"].isin([1, 2])
+    for treated in ("im023_f5", "im023_prithvi_f5"):
+        cells[treated].loc[barr & second, "model_pred"] = 1
+        cells[treated].loc[pure & first, "model_pred"] = 3
+    cells["im023_main"].loc[barr & first, "model_pred"] = 1
+    cells["im023_prithvi_control"].loc[barr & first, na.FRACTION_COLUMNS] = SHARES[1]
+    for compared in ("im023_main", "im023_prithvi_control"):
+        cells[compared].loc[pure & second, "model_pred"] = 3
+    return score.mixed_report(held, cells, np.ones(len(held), bool), f5.AMENDMENT_PROTOCOL, HOLDS)
+
+
+def spans_zero(result: dict) -> bool:
+    lower, upper = result["interval"]
+    return lower < 0 < upper
+
+
+def test_readings_3_and_6_read_the_bound_their_rule_names_on_intervals_spanning_0():
+    """"Better" and condition 1 read the lower bound, "cost" and condition 2
+    the upper: an interval spanning 0 shows no difference either way."""
+    report = straddling()
+    r3, r6 = report["primary"]["reading_3"], report["primary"]["reading_6"]
+    assert all(spans_zero(r3[cls]) for cls in ("barrblandskog", *score.PURE))
+    assert r3["barrblandskog"]["better"] is False and r3["barrblandskog"]["worse"] is False
+    assert r3["tallskog"]["cost"] is False and r3["granskog"]["cost"] is False
+    assert report["verdict"]["reading_3"] == {"barrblandskog": "no_difference_shown",
+                                              "pure_classes": "no_cost_shown"}
+    assert spans_zero(r6["condition_1"]) and r6["condition_1"]["comparison"] == "F1(pe) - F1(pc)"
+    assert r6["condition_1"]["holds"] is False
+    assert all(spans_zero(r6["condition_2"][cls]) for cls in score.PURE)
+    assert r6["condition_2"]["tallskog"]["holds"] is True and r6["condition_2"]["granskog"]["holds"] is True
+    assert r6["condition_2"]["holds"] is True
+    assert report["verdict"]["reading_6_prithvi_f5"] == "not_good_results"
 
 
 def test_reading_6_conditions_one_and_two_true_false_and_undefined():
@@ -534,7 +670,7 @@ def test_reading_6_needs_all_three_conditions_and_a_false_one_decides():
     assert mixed(condition_3={"holds": False}, **good)["verdict"]["reading_6_prithvi_f5"] == \
         "not_good_results"
     evaluation = {"reading_2": {"condition_1": {"holds": True}, "condition_2": {"holds": True}},
-                  "reading_3": {"barrblandskog": {"better": True},
+                  "reading_3": {"barrblandskog": {"better": True, "worse": False},
                                 "tallskog": {"cost": False}, "granskog": {"cost": False}}}
     for c1, c2, c3, verdict in [(True, True, True, "good_results"),
                                 (None, True, True, "no_conclusion"),
@@ -612,6 +748,55 @@ def test_primary_report_covers_six_cells_and_condition_3_matches_the_mixed_path(
                                  f5.AMENDMENT_PROTOCOL)
     assert equal["reading_6_condition_3"]["holds"] is True
     assert "verdict" not in equal
+
+
+# ── as in amendment 1: descriptive, conditions nothing ───────────────────────
+
+def write_amendment_1_metas(directory: Path, amendment: dict, predictions: dict[str, str]) -> None:
+    """Amendment 1's dump metadata, as its inference wrote it, per cell."""
+    directory.mkdir(exist_ok=True)
+    for name, digest in predictions.items():
+        meta = {"cell": name, "amendment_protocol_id": na.AMENDMENT_PROTOCOL_ID,
+                "holdout_manifest_sha256": amendment["amendment_1"]["manifest_sha256"],
+                "checkpoint_sha256": amendment["cells"][name]["checkpoint"]["sha256"],
+                "prediction_sha256": digest, "status": "success"}
+        (directory / (na.dump_name(name) + ".meta.json")).write_text(json.dumps(meta))
+
+
+def test_scorer_reports_whether_main_control_and_r4_predict_as_in_amendment_1(freeze):
+    amendment = build(freeze)
+    hashes = {name: f"{i:064x}" for i, name in enumerate(f5.AMENDMENT_CELLS, 1)}
+    first = freeze.tmp / "amendment1_inference"
+    write_amendment_1_metas(first, amendment, {"im023_main": hashes["im023_main"],
+                                               "im023_control": "a" * 64, "r4": hashes["r4"]})
+    report = score.amendment_1_predictions(first, amendment, hashes)
+    assert report == {
+        "im023_main": {"amendment_1_prediction_sha256": hashes["im023_main"],
+                       "prediction_sha256": hashes["im023_main"], "prediction_sha256_equal": True},
+        "im023_control": {"amendment_1_prediction_sha256": "a" * 64,
+                          "prediction_sha256": hashes["im023_control"], "prediction_sha256_equal": False},
+        "r4": {"amendment_1_prediction_sha256": hashes["r4"], "prediction_sha256": hashes["r4"],
+               "prediction_sha256_equal": True}}
+
+
+@pytest.mark.parametrize("edit", [
+    {"cell": "r4"}, {"amendment_protocol_id": f5.AMENDMENT_PROTOCOL_ID},
+    {"holdout_manifest_sha256": "0" * 64}, {"checkpoint_sha256": "1" * 64},
+    {"prediction_sha256": "not a digest"},
+])
+def test_scorer_refuses_metadata_that_is_not_amendment_1s_dump_of_the_cell(freeze, edit):
+    amendment = build(freeze)
+    hashes = {name: "b" * 64 for name in f5.AMENDMENT_CELLS}
+    first = freeze.tmp / "amendment1_inference"
+    write_amendment_1_metas(first, amendment, {name: "b" * 64 for name in na.AMENDMENT_CELLS})
+    path = first / (na.dump_name("im023_control") + ".meta.json")
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), **edit)))
+    missing = first / (na.dump_name("r4") + ".meta.json")
+    missing.unlink()
+    with pytest.raises(ValueError, match="amendment 1's dump metadata refused") as refused:
+        score.amendment_1_predictions(first, amendment, hashes)
+    assert f"not amendment 1's dump of this im023_control checkpoint: {path}" in str(refused.value)
+    assert f"missing: {missing}" in str(refused.value)
 
 
 # ── inference and scoring CLIs on the synthetic freeze ──────────────────────
@@ -696,20 +881,36 @@ def test_inference_dumps_feed_both_scorers(freeze, monkeypatch, capsys):
     assert "accuracy" not in capsys.readouterr().out
     monkeypatch.setattr(score.amendment1, "sample_nmd_unified",
                         lambda tif, e, n: (np.zeros(len(e), int), np.full(len(e), 111)))
+    # Amendment 1 predicted main and r4 byte-identically, control otherwise.
+    predicted = {name: json.loads((dumps / (na.dump_name(name) + ".meta.json")).read_text())
+                 ["prediction_sha256"] for name in f5.AMENDMENT_CELLS}
+    first = freeze.tmp / "amendment1_inference"
+    write_amendment_1_metas(first, amendment, dict(
+        {name: predicted[name] for name in na.AMENDMENT_CELLS}, im023_control="c" * 64))
     reports = {}
     for analysis in ("primary", "mixed"):
         out = freeze.tmp / f"{analysis}.json"
-        monkeypatch.setattr(sys, "argv", ["score", analysis, "--amendment-manifest", str(path),
-                                          "--expected-amendment-sha256", digest,
-                                          "--dump-dir", str(dumps),
-                                          "--nmd2023", str(freeze.tmp / "nmd2023.tif"),
-                                          "--out", str(out)])
+        argv = ["score", analysis, "--amendment-manifest", str(path),
+                "--expected-amendment-sha256", digest, "--dump-dir", str(dumps),
+                "--nmd2023", str(freeze.tmp / "nmd2023.tif"), "--out", str(out)]
+        monkeypatch.setattr(sys, "argv", argv + ["--amendment1-inference-dir", str(first)])
         score.main()
         reports[analysis] = json.loads(out.read_text())
         assert reports[analysis]["protocol_id"] == f5.AMENDMENT_PROTOCOL_ID
         assert set(reports[analysis]["prediction_sha256"]) == set(f5.AMENDMENT_CELLS)
+        assert {name: record["prediction_sha256_equal"] for name, record in
+                reports[analysis]["amendment_1_predictions"].items()} == {
+            "im023_main": True, "im023_control": False, "r4": True}
         with pytest.raises(ValueError, match="already exists"):
             score.main()
+    # Without the directory nothing is compared, and the report says so.
+    unpaired = freeze.tmp / "primary-unpaired.json"
+    monkeypatch.setattr(sys, "argv", ["score", "primary", "--amendment-manifest", str(path),
+                                      "--expected-amendment-sha256", digest, "--dump-dir", str(dumps),
+                                      "--nmd2023", str(freeze.tmp / "nmd2023.tif"),
+                                      "--out", str(unpaired)])
+    score.main()
+    assert json.loads(unpaired.read_text())["amendment_1_predictions"] is None
     assert reports["primary"]["fold_counts"]["im023_prithvi_f5"]["predicted_28"] == 3
     assert reports["mixed"]["reading_6_condition_3"] == reports["primary"]["reading_6_condition_3"]
     assert set(reports["mixed"]["verdict"]) == {"reading_2_barrblandskog", "reading_3",

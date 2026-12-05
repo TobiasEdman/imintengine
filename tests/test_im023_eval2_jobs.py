@@ -20,7 +20,10 @@ yaml = pytest.importorskip("yaml")
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO), str(REPO / "scripts")]
 
-from imint.eval.nfi_amendment_f5 import AMENDMENT_CELLS, BACKBONE_CELL  # noqa: E402
+from imint.eval.nfi_amendment import dump_name  # noqa: E402
+from imint.eval.nfi_amendment_f5 import (  # noqa: E402
+    AMENDMENT_1_CELLS, AMENDMENT_1_MANIFEST_SHA256, AMENDMENT_CELLS, BACKBONE_CELL,
+)
 from crop_distill_protocol import CROP_MODELS  # noqa: E402
 import prepare_nfi_amendment_f5 as prepare  # noqa: E402
 
@@ -216,7 +219,59 @@ def test_invoked_scripts_declare_every_flag_and_chain_the_steps():
     for name in ("inference", "scoring"):
         assert env(load(name))["MANIFEST"] == f"{AMEND}/freeze/manifest.json"
     (_, scoring), = paths["scoring"]
-    assert scoring[scoring.index("--dump-dir") + 1] == f"{AMEND}/inference"
+    assert scoring[scoring.index("--dump-dir") + 1] == "$DUMPS"
+    assert f"DUMPS={AMEND}/inference" in script(load("scoring"))
+
+
+def eval1_out(name: str) -> str:
+    """Amendment 1's output directory in its own Job."""
+    first = yaml.safe_load((EVAL1 / name).read_text())
+    return re.search(r"^OUT=(\S+)$", script(first), re.M)[1]
+
+
+def test_amendment_1_is_read_where_its_jobs_wrote_it_and_by_its_approved_digest():
+    """Prepare binds main, control and r4 to amendment 1's manifest; scoring
+    compares its predictions with amendment 1's published dump metadata."""
+    (_, _, prepared), = invocations(script(load("prepare")))
+    manifest = prepared[prepared.index("--amendment1-manifest") + 1]
+    assert manifest == f"{eval1_out('nfi-amendment-prepare-job.yaml')}/manifest.json" == \
+        "/cephfs/nfi/im023_amendment_2026-11-06/freeze/manifest.json"
+    inference = yaml.safe_load((EVAL1 / "nfi-amendment-inference-job.yaml").read_text())
+    assert env(inference)["MANIFEST"] == manifest
+    assert env(inference)["MANIFEST_SHA256"] == AMENDMENT_1_MANIFEST_SHA256
+    text = script(load("scoring"))
+    (_, _, scoring), = invocations(text)
+    assert scoring[scoring.index("--amendment1-inference-dir") + 1] == "$AMENDMENT1_DUMPS"
+    assert f"AMENDMENT1_DUMPS={eval1_out('nfi-amendment-inference-job.yaml')}\n" in text
+    assert "AMENDMENT1_DUMPS=/cephfs/nfi/im023_amendment_2026-11-06/inference\n" in text
+
+
+def test_scoring_verifies_its_inputs_before_either_analysis():
+    text = script(load("scoring"))
+    assert text.index("<<'INPUTS'") < text.index("for ANALYSIS in")
+    assert '/usr/local/bin/python - "$DUMPS" "$AMENDMENT1_DUMPS" <<\'INPUTS\'' in text
+    assert "set -euo pipefail" in text            # a failed preflight stops the Job
+
+
+def test_scoring_input_preflight_refuses_any_missing_dump_or_amendment_1_metadata(tmp_path):
+    code = heredoc(load("scoring"), "INPUTS")
+    dumps, first = tmp_path / "dumps", tmp_path / "amendment1"
+    dumps.mkdir(), first.mkdir()
+    for cell in AMENDMENT_CELLS:
+        (dumps / dump_name(cell)).write_bytes(b"dump")
+        (dumps / (dump_name(cell) + ".meta.json")).write_text("{}")
+    for cell in AMENDMENT_1_CELLS:
+        (first / (dump_name(cell) + ".meta.json")).write_text("{}")
+    done = run_code(code, dumps, first)
+    expected = 2 * len(AMENDMENT_CELLS) + len(AMENDMENT_1_CELLS)
+    assert done.returncode == 0 and f"inputs: {expected} dump files present" in done.stdout
+    gone = [dumps / (dump_name("im023_prithvi_f5") + ".meta.json"),
+            first / (dump_name("r4") + ".meta.json")]
+    for path in gone:
+        path.unlink()
+    done = run_code(code, dumps, first)
+    assert done.returncode != 0 and f"2 of {expected} inputs missing" in done.stderr
+    assert all(str(path) in done.stderr for path in gone)
 
 
 def test_checkpoints_are_the_preregistered_paths_in_every_job():
