@@ -127,6 +127,9 @@ def validate_amendment_structure(amendment: dict) -> None:
             raise ValueError(f"incomplete amendment cell: {name}")
     if len({cell["checkpoint"]["sha256"] for cell in cells.values()}) != len(cells):
         raise ValueError("amendment cells must pin distinct checkpoints")
+    # Every consumer re-checks the f5 pin, as bind_base re-checks r4 against the freeze.
+    if cells["im023_f5"]["checkpoint"]["sha256"] != TESSERA_F5_CHECKPOINT_SHA256:
+        raise ValueError("im023_f5 is not the pinned TESSERA f5 checkpoint")
     if any(not _matches(_HEX64, h) for h in amendment["source_sha256"].values()):
         raise ValueError("invalid amendment source digest")
     runtime = amendment.get("preparation_runtime", {})

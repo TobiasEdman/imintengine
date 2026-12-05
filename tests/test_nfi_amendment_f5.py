@@ -36,6 +36,7 @@ import score_nfi_amendment as score1  # noqa: E402
 import score_nfi_amendment_f5 as score  # noqa: E402
 from prepare_nfi_holdout import file_identity  # noqa: E402
 
+PINNED_F5 = f5.TESSERA_F5_CHECKPOINT_SHA256      # the fixture patches the module's copy
 CHECKPOINT_FILES = {"im023_f5": "f5.pt", "im023_main": "main.pt", "im023_control": "control.pt",
                     "r4": "r4.pt", "im023_prithvi_f5": "prithvi_f5.pt",
                     "im023_prithvi_control": "prithvi_control.pt"}
@@ -107,7 +108,8 @@ def freeze(tmp_path, monkeypatch):
     for name, path in checkpoints.items():
         if name != "r4":
             path.write_bytes(f"{name} checkpoint".encode())
-    monkeypatch.setattr(prepare, "TESSERA_F5_CHECKPOINT_SHA256", sha256_file(checkpoints["im023_f5"]))
+    for module in (f5, prepare):
+        monkeypatch.setattr(module, "TESSERA_F5_CHECKPOINT_SHA256", sha256_file(checkpoints["im023_f5"]))
     stub_checkpoint_metadata(monkeypatch)
     # Amendment 1, prepared on the same freeze from main, control and r4.
     monkeypatch.setattr(prepare1, "checkpoint_metadata", lambda cells, python: {
@@ -230,6 +232,8 @@ def test_the_two_amendments_refuse_each_others_manifests(freeze):
      "incomplete amendment cell: im023_prithvi_f5"),
     (lambda m: m["cells"]["im023_prithvi_f5"].update(
         checkpoint=deepcopy(m["cells"]["im023_prithvi_control"]["checkpoint"])), "distinct checkpoints"),
+    (lambda m: m["cells"]["im023_f5"]["checkpoint"].update(sha256="4" * 64),
+     "not the pinned TESSERA f5 checkpoint"),
     (lambda m: m.update(runtime_image="registry/x:latest"), "incomplete amendment runtime identity"),
 ])
 def test_structure_validation_rejects_each_incomplete_field(freeze, edit, message):
@@ -249,8 +253,8 @@ def test_binding_refuses_unapproved_bytes_another_holdout_and_a_foreign_r4(freez
     with pytest.raises(ValueError, match="frozen holdout"):
         f5.load_amended_holdout(*write_amendment(freeze, other))
     other = deepcopy(manifest)
-    other["cells"]["r4"]["checkpoint"], other["cells"]["im023_f5"]["checkpoint"] = (
-        other["cells"]["im023_f5"]["checkpoint"], other["cells"]["r4"]["checkpoint"])
+    other["cells"]["r4"]["checkpoint"], other["cells"]["im023_main"]["checkpoint"] = (
+        other["cells"]["im023_main"]["checkpoint"], other["cells"]["r4"]["checkpoint"])
     with pytest.raises(ValueError, match="frozen tessera_r4"):
         f5.load_amended_holdout(*write_amendment(freeze, other))
 
@@ -353,7 +357,8 @@ def test_prepare_refuses_a_stale_copy_of_an_amendment_1_checkpoint(freeze):
 
 
 def test_prepare_refuses_a_tessera_f5_other_than_the_preregistered(freeze, monkeypatch):
-    monkeypatch.setattr(prepare, "TESSERA_F5_CHECKPOINT_SHA256", f5.TESSERA_F5_CHECKPOINT_SHA256)
+    for module in (f5, prepare):
+        monkeypatch.setattr(module, "TESSERA_F5_CHECKPOINT_SHA256", PINNED_F5)
     with pytest.raises(ValueError, match="im023_f5 checkpoint is not the pre-registered TESSERA f5"):
         build(freeze)
 
