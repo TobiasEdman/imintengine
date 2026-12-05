@@ -1,0 +1,10 @@
+{
+  "id": "0184",
+  "subject": "Score TESSERA f5 and the Prithvi pair on the NFI holdout (amendment 2)",
+  "description": "Tobias approved amendment 2 to the 2026-10-27 NFI freeze on 2026-12-05 (docs/experiments/class-separability/retrain_five_forest.md, 'Tillägg 2, förregistrerat'): six cells (im023_f5, im023_main, im023_control, r4, im023_prithvi_f5, im023_prithvi_control), readings 1-6 including the Prithvi criterion pre-registered 2026-12-02, LUCAS for TESSERA f5 and the Prithvi pair, all run on the cluster ice (mmm-nlp-group, PVC imint-data) with the TESSERA/R4 checkpoints copied there byte-identically and the frozen tiles verified against the freeze manifest. Add: the pre-registration, a new amendment module and scripts beside amendment 1 (left untouched), ice jobs for prepare, inference, scoring and LUCAS, tests. Not in scope: running anything (each step needs Tobias's go after review), copying data to ice (own step on his go), any change to amendment 1's code, manifest or image, publishing results (private record only).",
+  "status": "pending",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/im023-f5-amendment",
+  "created_at": "2026-12-05T08:56:39Z",
+  "updated_at": "2026-12-05T08:56:39Z"
+}
