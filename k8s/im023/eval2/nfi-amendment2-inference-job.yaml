@@ -25,8 +25,9 @@
 # the copy is re-hashed against prediction_sha256. A cell that fails after
 # the preflight is reported, the next still runs, and the Job fails at the
 # end. Root, because nfi/ is root:root 0755.
-# Placeholders: 6035a7484804604d2cf62d473d4f9e39550c47079b557e057bd77f4f47aad767 (pin commit after the merge);
-# REPLACE_WITH_APPROVED_AMENDMENT_SHA256 (after prepare, on Tobias's approval).
+# Pinned 2026-12-05 (task 0185): the image build-pipeline-images published and signed
+# for 5ee2f62 (run 47520322170), and that commit.
+# Placeholder: REPLACE_WITH_APPROVED_AMENDMENT_SHA256 (after prepare, on Tobias's approval).
 # Not applied by the author:
 #   kubectl --context ice create --dry-run=server -f <this file>
 apiVersion: batch/v1
