@@ -33,8 +33,8 @@
 # the script refuses an existing --out-dir. Root, because nfi/ is root:root
 # 0755; the PVC is read-only except the new amendment directory. CPU only.
 # Placeholders, filled in the pin commit after the merge:
-#   REPLACE_WITH_SEALED_IMAGE_DIGEST  the published image's digest
-#   REPLACE_WITH_MERGED_SHA           the commit baked into that image
+#   6035a7484804604d2cf62d473d4f9e39550c47079b557e057bd77f4f47aad767  the published image's digest
+#   5ee2f62adc2cfb0bb52714d8dedc46264c32c197           the commit baked into that image
 # Not applied by the author:
 #   kubectl --context ice create --dry-run=server -f <this file>
 apiVersion: batch/v1
@@ -59,7 +59,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: run
-          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:6035a7484804604d2cf62d473d4f9e39550c47079b557e057bd77f4f47aad767
           imagePullPolicy: IfNotPresent
           command: ["bash", "-c"]
           args:
@@ -84,8 +84,8 @@ spec:
               echo "=== done — $(date -u) ==="
           env:
             # The image again, and the commit baked into it: prepare records both.
-            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST"}
-            - {name: SOURCE_GIT_SHA, value: REPLACE_WITH_MERGED_SHA}
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:6035a7484804604d2cf62d473d4f9e39550c47079b557e057bd77f4f47aad767"}
+            - {name: SOURCE_GIT_SHA, value: 5ee2f62adc2cfb0bb52714d8dedc46264c32c197}
             - {name: HOME, value: /scratch}
             - {name: TMPDIR, value: /scratch}
             - {name: XDG_CACHE_HOME, value: /scratch/.cache}

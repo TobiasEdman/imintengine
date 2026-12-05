@@ -25,7 +25,7 @@
 # the copy is re-hashed against prediction_sha256. A cell that fails after
 # the preflight is reported, the next still runs, and the Job fails at the
 # end. Root, because nfi/ is root:root 0755.
-# Placeholders: REPLACE_WITH_SEALED_IMAGE_DIGEST (pin commit after the merge);
+# Placeholders: 6035a7484804604d2cf62d473d4f9e39550c47079b557e057bd77f4f47aad767 (pin commit after the merge);
 # REPLACE_WITH_APPROVED_AMENDMENT_SHA256 (after prepare, on Tobias's approval).
 # Not applied by the author:
 #   kubectl --context ice create --dry-run=server -f <this file>
@@ -52,7 +52,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: run
-          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:6035a7484804604d2cf62d473d4f9e39550c47079b557e057bd77f4f47aad767
           imagePullPolicy: IfNotPresent
           command: ["bash", "-c"]
           args:
