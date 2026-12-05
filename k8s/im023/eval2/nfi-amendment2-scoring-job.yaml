@@ -92,7 +92,7 @@ spec:
               echo "=== done — $(date -u) ==="
           env:
             - {name: MANIFEST, value: /cephfs/nfi/im023_amendment2_2026-12-05/freeze/manifest.json}
-            # The prepare Job's manifest digest, once Tobias has approved it.
+            # The prepare Job's manifest digest, approved by Tobias 2026-12-05.
             - {name: MANIFEST_SHA256, value: c8d15427e81183551c60b61d22927a1f87a75831b4ca4041ce2990e33367b9ed}
             - {name: HOME, value: /scratch}
             - {name: TMPDIR, value: /scratch}
