@@ -1,0 +1,112 @@
+---
+# IM-023 amendment 2 to the 2026-10-27 NFI freeze, TESSERA f5 and the
+# Prithvi-600M pair (docs/experiments/class-separability/retrain_five_forest.md,
+# "Tillägg 2, förregistrerat"): prepare. scripts/prepare_nfi_amendment_f5.py
+# refuses a missing checkpoint or a missing amendment-1 manifest (every one
+# named) before it hashes anything, verifies amendment 1's manifest by its
+# approved digest, pinned in code, and the original freeze by its pinned
+# digest (manifest, holdout and training parquets, every frozen tile: a
+# changed or missing tile refuses the run and every such tile is listed),
+# pins the six cells' checkpoints (main, control and r4 must be the ones
+# amendment 1's manifest pins, r4 also the frozen tessera_r4, and TESSERA f5
+# the pre-registered sha256), backbones, input contracts and temporal frames,
+# the protocol constants, the amendment's source and the sealed runtime, and
+# writes one new manifest recording amendment 1's digest. No inference, no
+# scoring. Amendment 1's manifest is read, never written; amendment 1's other
+# files are neither. On ice it must be a byte-identical copy at amendment 1's
+# path, or prepare refuses.
+#
+# Runtime: the sealed ladder-crop-distill image rebuilt at amendment 2's
+# merged commit: the base and locked environments of the freeze's image, new
+# source. The scoring interpreter, with the checkpoints read by the model
+# interpreter in a child process, as amendment 1's prepare.
+#
+# Cluster ice (Tobias 2026-12-05): namespace mmm-nlp-group, PVC imint-data
+# with training-data-cephfs's layout, mounted at /cephfs exactly as amendment
+# 1 mounted training-data-cephfs: the freeze records /cephfs paths and its
+# tooling refuses a changed path. No pull secret: the ladder-crop-distill
+# package is public and mmm-nlp-group has no ghcr secret (as
+# k8s/qml/qml-development-release-job.yaml). The run cap is on the pod, so
+# queue time in the shared namespace does not count.
+#
+# Writes: /cephfs/nfi/im023_amendment2_2026-12-05/freeze/manifest.json only;
+# the script refuses an existing --out-dir. Root, because nfi/ is root:root
+# 0755; the PVC is read-only except the new amendment directory. CPU only.
+# Placeholders, filled in the pin commit after the merge:
+#   REPLACE_WITH_SEALED_IMAGE_DIGEST  the published image's digest
+#   REPLACE_WITH_MERGED_SHA           the commit baked into that image
+# Not applied by the author:
+#   kubectl --context ice create --dry-run=server -f <this file>
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: im023-nfi-amendment2-prepare
+  namespace: mmm-nlp-group
+  labels: {app: nfi-fieldtruth-evaluation, task: "0184", purpose: im023-eval}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels: {app: nfi-fieldtruth-evaluation, task: "0184", purpose: im023-eval}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 14400
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: run
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              OUT=/cephfs/nfi/im023_amendment2_2026-12-05/freeze
+              echo "=== IM-023 amendment 2 prepare — $(date -u) ==="
+              /opt/venvs/scoring/bin/python -u /opt/imintengine/scripts/prepare_nfi_amendment_f5.py \
+                --base-manifest /cephfs/nfi/nfi_holdout_freeze_2026-10-27/manifest.json \
+                --amendment1-manifest /cephfs/nfi/im023_amendment_2026-11-06/freeze/manifest.json \
+                --checkpoint-f5 /cephfs/checkpoints/im023/tessera_f5/best_model.pt \
+                --checkpoint-main /cephfs/checkpoints/im023/tessera_b28/best_model.pt \
+                --checkpoint-control /cephfs/checkpoints/im023/tessera_control/best_model.pt \
+                --checkpoint-r4 /cephfs/checkpoints/ladder/tessera_r4/best_model.pt \
+                --checkpoint-prithvi-f5 /cephfs/checkpoints/im023/prithvi600m_f5/best_model.pt \
+                --checkpoint-prithvi-control /cephfs/checkpoints/im023/prithvi600m_control_ice/best_model.pt \
+                --runtime-image "$IMAGE_REF" --runtime-manifest /opt/provenance/runtime.json \
+                --source-git-sha "$SOURCE_GIT_SHA" --out-dir "$OUT"
+              chmod 0755 "$OUT"
+              chmod 0644 "$OUT/manifest.json"
+              echo "manifest: $(sha256sum "$OUT/manifest.json" | cut -d' ' -f1)"
+              echo "=== done — $(date -u) ==="
+          env:
+            # The image again, and the commit baked into it: prepare records both.
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST"}
+            - {name: SOURCE_GIT_SHA, value: REPLACE_WITH_MERGED_SHA}
+            - {name: HOME, value: /scratch}
+            - {name: TMPDIR, value: /scratch}
+            - {name: XDG_CACHE_HOME, value: /scratch/.cache}
+            - {name: MPLCONFIGDIR, value: /scratch/.mpl}
+            - {name: TORCH_HOME, value: /scratch/.torch}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: CUDA_VISIBLE_DEVICES, value: ""}
+          resources:
+            requests: {cpu: "4", memory: 16Gi, ephemeral-storage: 24Gi}
+            limits: {cpu: "4", memory: 16Gi, ephemeral-storage: 24Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            # Everything read-only except the new amendment directory.
+            - {name: data, mountPath: /cephfs, readOnly: true}
+            - {name: data, mountPath: /cephfs/nfi/im023_amendment2_2026-12-05, subPath: nfi/im023_amendment2_2026-12-05}
+            - {name: scratch, mountPath: /scratch}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: imint-data}
+        - name: scratch
+          emptyDir: {sizeLimit: 20Gi}
