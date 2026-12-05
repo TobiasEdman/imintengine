@@ -2,9 +2,12 @@
   "id": "0186",
   "subject": "Pin NFI amendment 2's approved manifest in the inference and scoring jobs",
   "description": "Amendment 2's prepare ran on ice 2026-12-05 16:42-16:52Z and wrote /cephfs/nfi/im023_amendment2_2026-12-05/freeze/manifest.json, sha256 c8d15427e81183551c60b61d22927a1f87a75831b4ca4041ce2990e33367b9ed (six cells; base daaa4287..., amendment 1 40318a71...). Tobias approved that digest on 2026-12-05. Fill REPLACE_WITH_APPROVED_AMENDMENT_SHA256 in k8s/im023/eval2/nfi-amendment2-{inference,scoring}-job.yaml, as amendment 1's task 0161 did. Not in scope: running inference or scoring (each on Tobias's go).",
-  "status": "pending",
+  "status": "claimed",
   "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
   "branch": "agent/te/claude/im023-eval2-manifest",
   "created_at": "2026-12-05T16:55:15Z",
-  "updated_at": "2026-12-05T16:55:15Z"
+  "updated_at": "2026-12-05T16:55:33Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-05T16:55:33Z"
 }
