@@ -2,12 +2,13 @@
   "id": "0187",
   "subject": "Pre-register the IM-023 LUCAS reading on held-out tiles",
   "description": "Amendment 2's LUCAS run scored 10,108 points, but 10,037 lie on training tiles, so it cannot support decisions. A count on 2026-12-07 (no model) found 2,465 scorable LUCAS points on the 2026-10-27 freeze's evaluation roots outside every training footprint (tall 295, gran 263, lov 120, bland 367). Tobias approved the pre-registration text on 2026-12-07: commit it to docs/experiments/class-separability/retrain_five_forest.md before any model runs on those points. Not in scope: the index/validator code, inference or scoring (each on Tobias's go).",
-  "status": "claimed",
+  "status": "completed",
   "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
   "branch": "agent/te/claude/im023-lucas-heldout-prereg",
   "created_at": "2026-12-07T10:35:05Z",
-  "updated_at": "2026-12-07T10:36:51Z",
+  "updated_at": "2026-12-07T14:23:42Z",
   "claimed_by": "te-claude",
   "runtime": "claude",
-  "claimed_at": "2026-12-07T10:36:51Z"
+  "claimed_at": "2026-12-07T10:36:51Z",
+  "completed_at": "2026-12-07T14:23:42Z"
 }
