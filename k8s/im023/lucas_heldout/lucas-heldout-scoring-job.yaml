@@ -1,0 +1,119 @@
+---
+# IM-023, LUCAS on tiles outside training (docs/experiments/class-separability/
+# retrain_five_forest.md, "LUCAS på tiles utanför träningen, förregistrerat",
+# approved by Tobias 2026-12-07), step 3 of 3: scoring, after Tobias's go and
+# after all six cells' per-point files exist. scripts/score_lucas_heldout.py
+# verifies the index against its sidecar, refuses unless the six cells
+# scored the identical point set with the index's truth, and writes one
+# report: per-cell metrics (amendment 2's moment 4) and the four
+# pre-registered paired comparisons with their 95 % block-bootstrap
+# intervals, for every scored point and the year-matched subset. No model
+# runs; the log prints point counts, size and digest only.
+#
+# Before the scorer, the Job refuses when the index, its sidecar or any of
+# the six per-point files is missing, every one named.
+#
+# Runtime: the sealed image of the index Job, model interpreter, after the
+# image's fail-closed preflight. CPU only, on a kube-ice-worker node.
+#
+# Writes: /cephfs/ladder_eval/im023/lucas_heldout_2026-12-07/scoring/ only; the
+# report is created exclusively.
+# Placeholders, filled in the pin commit after the merge:
+#   REPLACE_WITH_SEALED_IMAGE_DIGEST  the published image's digest
+#   REPLACE_WITH_MERGED_SHA           the commit baked into that image
+# Not applied by the author:
+#   kubectl --context ice create --dry-run=server -f <this file>
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: im023-lucas-heldout-scoring
+  namespace: mmm-nlp-group
+  labels: {app: lucas-heldout-evaluation, task: "0188", purpose: im023-eval}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels: {app: lucas-heldout-evaluation, task: "0188", purpose: im023-eval}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 7200
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [kube-ice-worker-1-610622a7, kube-ice-worker-2-a90491cb, kube-ice-worker-3-fd8e9aa4]
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: run
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              OUT=/cephfs/ladder_eval/im023/lucas_heldout_2026-12-07/scoring
+              LUCAS_INDEX=/cephfs/ladder_eval/im023/lucas_heldout_2026-12-07/index/lucas_heldout_index.parquet
+              POINTS=/cephfs/ladder_eval/im023/lucas_heldout_2026-12-07/validation
+              echo "=== IM-023 held-out LUCAS scoring — $(date -u) ==="
+              /usr/local/bin/python /opt/imintengine/scripts/crop_distill_provenance.py verify-runtime \
+                --source-git-sha "$SOURCE_GIT_SHA" --image-ref "$IMAGE_REF" \
+                --runtime-manifest /opt/provenance/runtime.json
+              /usr/local/bin/python - "$LUCAS_INDEX" "$POINTS" <<'INPUTS'
+              import os, sys
+              index, points = sys.argv[1], sys.argv[2]
+              cells = ["im023_f5", "im023_main", "im023_control", "r4", "im023_prithvi_f5", "im023_prithvi_control"]
+              files = [index, index + ".meta.json"]
+              files += [os.path.join(points, f"lucas-per-point-{cell}.parquet") for cell in cells]
+              missing = [path for path in files if not os.path.isfile(path)]
+              if missing:
+                  sys.exit(f"refusing the scoring; {len(missing)} of {len(files)} inputs missing:\n" + "\n".join(missing))
+              print(f"inputs: {len(files)} files present")
+              INPUTS
+              chmod 0755 "$OUT"
+              /opt/venvs/model/bin/python -u /opt/imintengine/scripts/score_lucas_heldout.py \
+                --index "$LUCAS_INDEX" --index-meta "$LUCAS_INDEX.meta.json" \
+                --cell im023_f5="$POINTS/lucas-per-point-im023_f5.parquet" \
+                --cell im023_main="$POINTS/lucas-per-point-im023_main.parquet" \
+                --cell im023_control="$POINTS/lucas-per-point-im023_control.parquet" \
+                --cell r4="$POINTS/lucas-per-point-r4.parquet" \
+                --cell im023_prithvi_f5="$POINTS/lucas-per-point-im023_prithvi_f5.parquet" \
+                --cell im023_prithvi_control="$POINTS/lucas-per-point-im023_prithvi_control.parquet" \
+                --out "$OUT/lucas-heldout-scores.json"
+              chmod 0644 "$OUT/lucas-heldout-scores.json"
+              echo "scores: $(stat -c %s "$OUT/lucas-heldout-scores.json") bytes, sha256 $(sha256sum "$OUT/lucas-heldout-scores.json" | cut -d' ' -f1)"
+              echo "=== done — $(date -u) ==="
+          env:
+            # The image again, and the commit baked into it, for the preflight.
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST"}
+            - {name: SOURCE_GIT_SHA, value: REPLACE_WITH_MERGED_SHA}
+            - {name: HOME, value: /scratch}
+            - {name: TMPDIR, value: /scratch}
+            - {name: XDG_CACHE_HOME, value: /scratch/.cache}
+            - {name: MPLCONFIGDIR, value: /scratch/.mpl}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: CUDA_VISIBLE_DEVICES, value: ""}
+          resources:
+            requests: {cpu: "2", memory: 8Gi, ephemeral-storage: 2Gi}
+            limits: {cpu: "2", memory: 8Gi, ephemeral-storage: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            # Everything read-only except the new scoring directory.
+            - {name: data, mountPath: /cephfs, readOnly: true}
+            - {name: data, mountPath: /cephfs/ladder_eval/im023/lucas_heldout_2026-12-07/scoring, subPath: ladder_eval/im023/lucas_heldout_2026-12-07/scoring}
+            - {name: scratch, mountPath: /scratch}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: imint-data}
+        - name: scratch
+          emptyDir: {sizeLimit: 2Gi}

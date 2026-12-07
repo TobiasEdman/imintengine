@@ -10,8 +10,16 @@ script samples each member's dense prediction at every co-located LUCAS point
 point's ``(row, col)``; build the 28×28 confusion (truth × pred), per-class
 producer/user accuracy + overall. Reported for three splits separately: all
 co-located points, held-out ``test`` (~71, thin — flagged), and ``train``
-(memorization-optimistic). Classes below ``--min-support`` → "insufficient
-support", never a score.
+(memorization-optimistic). An index from ``build_lucas_heldout_index.py``
+tags every point ``heldout`` (tiles outside every training footprint) and
+is reported as ``all`` and ``heldout``. Classes below ``--min-support`` →
+"insufficient support", never a score.
+
+**Tiles.** An index that names each tile by absolute ``tile_path`` (the
+held-out index, whose tiles span several roots) is read from those paths; a
+missing tile fails the run and a ``--data-dir`` naming any tile differently
+is refused. Without ``tile_path`` the tile is ``<data-dir>/<tile_name>.npz``
+and points on absent tiles are dropped and counted, as before.
 
 **L2a — forest fraction (frac-head members only).** For forest points
 (``unified_class`` in 1-4):
@@ -90,10 +98,40 @@ CROP_CLASSES = tuple(range(11, 22))  # 11..21 inclusive
 
 # forest_dominant string → unified forest class for the L2a argmax check.
 DOMINANT_TO_CLASS = {"tall": 1, "gran": 2, "lov": 3}
+# Forest class of each column the fraction argmax picks from: tall, gran, löv.
+FRACTION_ARGMAX_CLASSES = (1, 2, 3)
+
+# Split tags an index carries. The distill-split index tags test/train; the
+# held-out index (build_lucas_heldout_index.py) tags every point heldout.
+DISTILL_SPLITS = ("test", "train")
+HELDOUT_SPLITS = ("heldout",)
+
+# Index columns copied onto each per-point record when the index has them:
+# the held-out scorer's block coordinates and the tile-minus-survey year.
+PER_POINT_INDEX_COLUMNS = ("Easting", "Northing", "tile_year", "year_delta")
 
 
 def class_name(c: int) -> str:
     return UNIFIED_CLASSES.get(int(c), f"class_{int(c)}")
+
+
+def index_splits(df: pd.DataFrame) -> tuple[str, ...]:
+    """The split breakdowns to report: test/train or heldout, never a mix."""
+    present = set(df["split"].unique())
+    if present <= set(DISTILL_SPLITS):
+        return DISTILL_SPLITS
+    if present == set(HELDOUT_SPLITS):
+        return HELDOUT_SPLITS
+    raise ValueError(f"index splits {sorted(present)} are neither {DISTILL_SPLITS} "
+                     f"nor {HELDOUT_SPLITS}")
+
+
+def fraction_argmax(tall, gran, trivial, adel) -> np.ndarray:
+    """Forest class (1 tall, 2 gran, 3 löv = trivial + adel) of the largest
+    fraction share; ties go to the first column."""
+    three = np.stack([np.asarray(tall, dtype=np.float64), np.asarray(gran, dtype=np.float64),
+                      np.add(trivial, adel, dtype=np.float64)], axis=-1)
+    return np.asarray(FRACTION_ARGMAX_CLASSES)[np.argmax(three, axis=-1)]
 
 
 def _confusion_and_per_class(
@@ -155,7 +193,7 @@ def _confusion_and_per_class(
 def score_l2b(
     df: pd.DataFrame, *, num_classes: int, min_support: int
 ) -> dict:
-    """L2b hard 28-class breakdowns for all / test / train splits.
+    """L2b hard 28-class breakdowns for all + test / train (or heldout).
 
     ``df`` must already carry a ``pred_class`` column (sampled from the member's
     class map). Each split is scored independently so the held-out ``test``
@@ -169,7 +207,7 @@ def score_l2b(
             truth, pred, num_classes=num_classes, min_support=min_support
         )
     }
-    for split in ("test", "train"):
+    for split in index_splits(df):
         m = (df["split"] == split).to_numpy()
         sub = _confusion_and_per_class(
             truth[m], pred[m], num_classes=num_classes, min_support=min_support
@@ -179,10 +217,15 @@ def score_l2b(
                 f"held-out split — thin (n={int(m.sum())}); treat per-class "
                 "numbers as a sanity anchor, not a headline"
             )
-        else:
+        elif split == "train":
             sub["_note"] = (
                 "train split — on tiles the backbone saw; memorization-"
                 "optimistic (LUCAS itself was never a training target)"
+            )
+        else:
+            sub["_note"] = (
+                "heldout — evaluation-root tiles, every point outside all "
+                "training-tile footprints (build_lucas_heldout_index.py)"
             )
         out[split] = sub
     return out
@@ -213,7 +256,9 @@ def score_l2a_fraction(df: pd.DataFrame) -> dict:
     dominated = forest["forest_dominant"].notna().to_numpy()
     n_dom = int(dominated.sum())
     if n_dom:
-        argmax_cls = np.array([1, 2, 3])[np.argmax(three[dominated], axis=1)]
+        argmax_cls = fraction_argmax(
+            tall, gran, forest["frac_trivial"].to_numpy(), forest["frac_adel"].to_numpy()
+        )[dominated]
         truth_cls = forest.loc[dominated, "forest_dominant"].map(
             DOMINANT_TO_CLASS
         ).to_numpy(dtype=np.int64)
@@ -264,7 +309,7 @@ def score_l2a_fraction(df: pd.DataFrame) -> dict:
 def class_28_column(df: pd.DataFrame) -> dict:
     """Raw barrblandskog (28) predictions by truth class, per split; counted, not scored."""
     out = {"_note": "hard-head predictions of 28 before the fold; a column without a score"}
-    for split in ("all", "test", "train"):
+    for split in ("all", *index_splits(df)):
         rows = df if split == "all" else df[df["split"] == split]
         hits = rows[rows["pred_class_raw"] == BARRBLANDSKOG]
         out[split] = {"n_predicted_28": int(len(hits)),
@@ -387,11 +432,14 @@ def score_against_lucas(
                 "forest_dominant": r.get("forest_dominant"),
                 "is_mixed": bool(r.get("is_mixed", False)),
             }
+            rec.update({k: r[k] for k in PER_POINT_INDEX_COLUMNS if k in r})
             if fracs is not None:
                 rec["frac_tall"] = float(fracs[0, rr, cc])
                 rec["frac_gran"] = float(fracs[1, rr, cc])
                 rec["frac_trivial"] = float(fracs[2, rr, cc])
                 rec["frac_adel"] = float(fracs[3, rr, cc])
+                rec["frac_argmax"] = int(fraction_argmax(
+                    rec["frac_tall"], rec["frac_gran"], rec["frac_trivial"], rec["frac_adel"]))
             if fold_28:
                 rec["pred_class_raw"] = rec["pred_class"]
                 rec["pred_class"] = int(fold_barrblandskog(
@@ -537,6 +585,40 @@ def _apply_crop_offset(index_df: pd.DataFrame, img_size: int) -> pd.DataFrame:
     return kept
 
 
+def resolve_tile_paths(index_df: pd.DataFrame, data_dir: str | None) -> pd.DataFrame:
+    """Attach each point's tile file; an index's own absolute ``tile_path`` wins.
+
+    The held-out index spans several roots and names every tile: a relative or
+    missing path there fails the run (never a silent drop), and a ``data_dir``
+    that names any tile differently is refused as ambiguous. An index without
+    ``tile_path`` keeps the original behaviour: ``<data_dir>/<tile_name>.npz``,
+    points on absent tiles dropped and counted.
+    """
+    if "tile_path" in index_df.columns:
+        paths = index_df["tile_path"].astype(str)
+        if data_dir is not None and not paths.equals(index_df["tile_name"].map(
+                lambda name: os.path.join(data_dir, f"{name}.npz"))):
+            raise SystemExit("--data-dir disagrees with the LUCAS index's tile_path; drop it")
+        relative = sorted(set(paths[~paths.map(os.path.isabs)]))
+        missing = sorted(set(paths[~paths.map(os.path.isfile)]) - set(relative))
+        if relative or missing:
+            raise SystemExit(f"{len(relative)} relative and {len(missing)} missing tile_path(s) "
+                             f"in the LUCAS index, e.g. {(relative + missing)[:5]}")
+        return index_df.copy()
+    if data_dir is None:
+        raise SystemExit("the LUCAS index has no tile_path; --data-dir is required")
+    out = index_df.copy()
+    # tile_path from data-dir + tile_name.npz (flat).
+    out["tile_path"] = out["tile_name"].map(lambda name: os.path.join(data_dir, f"{name}.npz"))
+    exists = out["tile_path"].map(os.path.exists)
+    if not exists.all():
+        gone = int((~exists).sum())
+        print(f"dropping {gone} points on tiles not in {data_dir} "
+              f"({out.loc[~exists, 'tile_name'].nunique()} tiles)")
+        out = out[exists].copy()
+    return out
+
+
 def build_tile_years(index_df: pd.DataFrame) -> dict:
     """Read each tile's spectral year via nfi_colocate.tile_year for the assert."""
     from imint.training.nfi_colocate import tile_year
@@ -556,8 +638,10 @@ def main() -> None:
     ap.add_argument("--checkpoint", required=True)
     ap.add_argument("--lucas-index", required=True,
                     help="parquet from L1 (lucas_tile_index.parquet)")
-    ap.add_argument("--data-dir", required=True,
-                    help="tile root; tile_path = <data-dir>/{tile_name}.npz")
+    ap.add_argument("--data-dir", default=None,
+                    help="tile root; tile_path = <data-dir>/{tile_name}.npz. Required "
+                         "unless the index names its tiles (tile_path); then it must "
+                         "agree with every tile_path or is refused")
     ap.add_argument("--out", default="docs/data/lucas-validation.json")
     ap.add_argument("--skip-unscoreable", action="store_true",
                     help="record and skip tiles the dataset refuses (missing "
@@ -565,7 +649,9 @@ def main() -> None:
     ap.add_argument("--dump-per-point", default=None,
                     help="parquet: one row per scored point (point_id, "
                          "unified_class, pred_class, split, year, source, "
-                         "+ 4 forest-channel values)")
+                         "+ 4 forest-channel values and their argmax, + "
+                         "Easting/Northing/tile_year/year_delta when the "
+                         "index has them)")
     ap.add_argument("--img-size", type=int, default=504,
                     help="inference crop (504 = 600M patch-14 on 512 tiles)")
     ap.add_argument("--num-classes", type=int, default=NUM_UNIFIED_CLASSES)
@@ -589,20 +675,9 @@ def main() -> None:
     import torch
 
     index_df = pd.read_parquet(args.lucas_index)
-    # tile_path from data-dir + tile_name.npz (subdir-agnostic: try flat first).
-    def _resolve(tile_name):
-        flat = os.path.join(args.data_dir, f"{tile_name}.npz")
-        return flat
-    index_df["tile_path"] = index_df["tile_name"].map(_resolve)
     print(f"LUCAS index: {len(index_df):,} co-located points on "
           f"{index_df['tile_name'].nunique()} tiles")
-
-    exists = index_df["tile_path"].map(os.path.exists)
-    if not exists.all():
-        gone = int((~exists).sum())
-        print(f"dropping {gone} points on tiles not in {args.data_dir} "
-              f"({index_df.loc[~exists, 'tile_name'].nunique()} tiles)")
-        index_df = index_df[exists].copy()
+    index_df = resolve_tile_paths(index_df, args.data_dir)
     if index_df.empty:
         raise SystemExit(f"no LUCAS tiles found under {args.data_dir}")
 

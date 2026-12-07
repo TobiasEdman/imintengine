@@ -1,0 +1,129 @@
+---
+# IM-023, LUCAS on tiles outside training (docs/experiments/class-separability/
+# retrain_five_forest.md, "LUCAS på tiles utanför träningen, förregistrerat",
+# approved by Tobias 2026-12-07), step 1 of 3: the index. No model runs.
+# scripts/build_lucas_heldout_index.py verifies the LUCAS truth, the
+# training-tile manifest and the 2026-10-27 freeze manifest by their pinned
+# sha256, reads the freeze's evaluation roots (each root's tile count and
+# year checked against the freeze), keeps the points outside every training
+# footprint and picks one held-out tile per point by the pre-registered
+# rules. It stops, writing nothing, unless the index's per-class counts and
+# year-matched total equal the pre-registered count
+# (config/lucas_heldout_expected_counts.json in the sealed source).
+#
+# Before the build, the Job refuses when the truth, the training manifest,
+# the freeze manifest or any evaluation root is missing: the truth and the
+# training manifest must be copied byte-identically to /cephfs/lucas/ on
+# imint-data first.
+#
+# Runtime: the sealed ladder-crop-distill image, model interpreter (the
+# co-location needs rasterio), after the image's fail-closed preflight
+# (docker/ladder-crop-distill/README.md, "Runtime verification"). CPU only, on
+# a kube-ice-worker node: a CPU pod on ice once landed on an H100 node.
+#
+# Writes: /cephfs/ladder_eval/im023/lucas_heldout_2026-12-07/index/ only; the
+# index and its .meta.json are created exclusively. The log shows point
+# counts only. Root, as the other IM-023 eval Jobs.
+# Placeholders, filled in the pin commit after the merge:
+#   REPLACE_WITH_SEALED_IMAGE_DIGEST  the published image's digest
+#   REPLACE_WITH_MERGED_SHA           the commit baked into that image
+# Not applied by the author:
+#   kubectl --context ice create --dry-run=server -f <this file>
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: im023-lucas-heldout-index
+  namespace: mmm-nlp-group
+  labels: {app: lucas-heldout-evaluation, task: "0188", purpose: im023-eval}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels: {app: lucas-heldout-evaluation, task: "0188", purpose: im023-eval}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 7200
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [kube-ice-worker-1-610622a7, kube-ice-worker-2-a90491cb, kube-ice-worker-3-fd8e9aa4]
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: run
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              OUT=/cephfs/ladder_eval/im023/lucas_heldout_2026-12-07/index
+              TRUTH=/cephfs/lucas/lucas_truth_sweden.parquet
+              TRAINING=/cephfs/lucas/tile_bbox_manifest.parquet
+              FREEZE=/cephfs/nfi/nfi_holdout_freeze_2026-10-27/manifest.json
+              echo "=== IM-023 held-out LUCAS index — $(date -u) ==="
+              /usr/local/bin/python /opt/imintengine/scripts/crop_distill_provenance.py verify-runtime \
+                --source-git-sha "$SOURCE_GIT_SHA" --image-ref "$IMAGE_REF" \
+                --runtime-manifest /opt/provenance/runtime.json
+              /usr/local/bin/python - "$TRUTH" "$TRAINING" "$FREEZE" <<'INPUTS'
+              import json, os, sys
+              from pathlib import Path
+              truth, training, freeze = sys.argv[1:4]
+              problems = [f"missing input: {path}" for path in (truth, training, freeze) if not os.path.isfile(path)]
+              roots = []
+              if os.path.isfile(freeze):
+                  roots = [entry["root"] for entry in json.loads(Path(freeze).read_text())["evaluation_roots"]]
+                  problems += [f"missing evaluation root: {root}" for root in roots if not os.path.isdir(root)]
+              if problems:
+                  sys.exit("refusing the index build:\n" + "\n".join(problems))
+              print(f"inputs: truth, training manifest, freeze manifest and {len(roots)} evaluation roots present")
+              INPUTS
+              chmod 0755 "$OUT"
+              /opt/venvs/model/bin/python -u /opt/imintengine/scripts/build_lucas_heldout_index.py \
+                --truth "$TRUTH" --truth-sha256 "$TRUTH_SHA256" \
+                --training-manifest "$TRAINING" --training-manifest-sha256 "$TRAINING_SHA256" \
+                --freeze-manifest "$FREEZE" --freeze-manifest-sha256 "$FREEZE_SHA256" \
+                --expected-counts /opt/imintengine/config/lucas_heldout_expected_counts.json \
+                --out "$OUT/lucas_heldout_index.parquet"
+              chmod 0644 "$OUT/lucas_heldout_index.parquet" "$OUT/lucas_heldout_index.parquet.meta.json"
+              echo "=== done — $(date -u) ==="
+          env:
+            # The image again, and the commit baked into it, for the preflight.
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST"}
+            - {name: SOURCE_GIT_SHA, value: REPLACE_WITH_MERGED_SHA}
+            # The pre-registration's inputs: truth eac52622..., training tiles d5b5031b...,
+            # and the freeze (imint.eval.nfi_amendment.BASE_MANIFEST_SHA256).
+            - {name: TRUTH_SHA256, value: eac52622d83450abdeac6cb2b1288be1e0b583325eba2002104ebf10b1e3c9ff}
+            - {name: TRAINING_SHA256, value: d5b5031bcfc70e89223804ec183e90229856e675118872a6f0415ff0759bda76}
+            - {name: FREEZE_SHA256, value: daaa428754aa4acfd832d9cc0fe5a0acb60e86ade2b511699f1181732697ff2c}
+            - {name: HOME, value: /scratch}
+            - {name: TMPDIR, value: /scratch}
+            - {name: XDG_CACHE_HOME, value: /scratch/.cache}
+            - {name: MPLCONFIGDIR, value: /scratch/.mpl}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: CUDA_VISIBLE_DEVICES, value: ""}
+          resources:
+            requests: {cpu: "2", memory: 8Gi, ephemeral-storage: 2Gi}
+            limits: {cpu: "2", memory: 8Gi, ephemeral-storage: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            # Everything read-only except the new index directory.
+            - {name: data, mountPath: /cephfs, readOnly: true}
+            - {name: data, mountPath: /cephfs/ladder_eval/im023/lucas_heldout_2026-12-07/index, subPath: ladder_eval/im023/lucas_heldout_2026-12-07/index}
+            - {name: scratch, mountPath: /scratch}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: imint-data}
+        - name: scratch
+          emptyDir: {sizeLimit: 2Gi}
