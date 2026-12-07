@@ -1,0 +1,10 @@
+{
+  "id": "0188",
+  "subject": "Code and jobs for the IM-023 held-out LUCAS reading",
+  "description": "Implement the reading pre-registered in docs/experiments/class-separability/retrain_five_forest.md, 'LUCAS på tiles utanför träningen' (#185, 9e3a2ff): an index of LUCAS points on the 2026-10-27 freeze's evaluation roots outside every training footprint (crops year-matched; other classes on the nearest-year tile, ties to the earlier year, same year to the nearest tile centre; per-class count check against the pre-registered count before the 504 px crop), the LUCAS validator reading tiles from several roots, the four paired comparisons (50 km EPSG:3006 block bootstrap by point coordinate, 10,000 draws, seed 20260818, two-sided 95 %), ice jobs and tests. Model and inference code stay unchanged. Tobias gave the go for code, index build, inference, scoring and the private record on 2026-12-07; each PR still needs his verdict line.",
+  "status": "pending",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/im023-lucas-heldout-code",
+  "created_at": "2026-12-07T19:14:08Z",
+  "updated_at": "2026-12-07T19:14:08Z"
+}
