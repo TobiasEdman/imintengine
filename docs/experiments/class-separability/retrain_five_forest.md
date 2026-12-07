@@ -290,39 +290,46 @@ punkterna.
 
 **Varför.** Tillägg 2:s LUCAS-körning (moment 4) poängsatte 10 108 punkter,
 men 10 037 av dem ligger på tiles som modellerna tränades på. Bara 71 ligger
-på hållna tiles. LUCAS-planen (`lucas_validation_plan.md`, RL3) kräver
-hållna tiles för huvudresultatet. Därför ger den körningen inget att fatta
-beslut på. Den här läsningen poängsätter samma sex celler på LUCAS-punkter
-som ingen modell har sett under träningen. Den ger inget automatiskt
+på distill-splittens 53 hållna tiles. LUCAS-planen
+(`lucas_validation_plan.md`, RL3) kräver hållna tiles för huvudresultatet.
+Därför ger den körningen inget att fatta beslut på. Den här läsningen
+poängsätter samma sex celler på LUCAS-punkter som ingen modell har sett
+under träningen. Den ger inget automatiskt
 utslag; besluten som följer är Tobias.
 
-**Det som redan är sett.** Tillägg 2:s resultat, både NFI och LUCAS på
-tränings-tiles. Ett antal punkter per klass på hållna tiles, räknat
-2026-12-07 utan någon modell (privat evidens,
-`lucas-heldout-count-20261207.json`). Inget modellresultat på hållna tiles
-finns.
+**Det som redan är sett.** Tillägg 2:s resultat: NFI-poängsättningen på
+samma utvärderingsrötter som används här, och LUCAS på tränings-tiles. Ett
+antal punkter per klass på hållna tiles, räknat 2026-12-07 utan någon modell
+(privat evidens, `lucas-heldout-count-20261207.json`). Inget LUCAS-resultat
+finns för punkterna på hållna tiles.
 
 **Population.**
 - Sanning: den svenska LUCAS-mängden (`lucas_truth_sweden.parquet`, sha256
-  `eac52622…`; 2018 Copernicus och 2022 EU), utan klass −1 (tvetydiga
-  LC1-koder).
-- Tiles: frysningens (2026-10-27) utvärderingsrötter, 1 946 tiles:
-  `holdout_eval_512`, `unified_v2_512_nfi2024_staging` och top-up-rötterna
-  2018, 2019, 2021 och 2022.
+  `eac52622…`; 2018 Copernicus och 2022 EU), utan klass −1 (LC1-koder
+  som inte kan mappas eller observeras).
+- Tiles, här kallade hållna tiles: frysningens (2026-10-27)
+  utvärderingsrötter, 1 946 tiles: `holdout_eval_512`,
+  `unified_v2_512_nfi2024_staging` och top-up-rötterna 2018, 2019, 2021 och
+  2022.
 - En punkt räknas bara om den ligger utanför varje tränings-tile, oavsett
   år (7 882 tiles, `tile_bbox_manifest.parquet`, sha256 `d5b5031b…`).
 - Grödor (klass 11–21) räknas bara när punktens inventeringsår är tilens år.
   Övriga klasser poängsätts en gång, på den hållna tile vars år ligger
-  närmast inventeringsåret; vid lika avstånd väljs det tidigare året.
+  närmast inventeringsåret; vid lika avstånd väljs det tidigare året, och
+  bland tiles med samma år den vars centrum ligger närmast punkten.
 - Räkningen 2026-12-07 gav 2 465 poängsättbara punkter: tallskog 295,
   granskog 263, lövskog 120, blandskog 367, vatten 653, våtmark 188,
-  buskdominerad mark 255, och grödor bara ett sextiotal. Indexet som byggs
-  ska ge samma antal; avviker det stoppas körningen.
+  buskdominerad mark 255, öppen mark 112, öppen mark utan vegetation 91,
+  bebyggelse 57, och grödor bara ett sextiotal. Indexet som byggs ska ge
+  samma antal per klass före validatorns 504 px-beskärning; avviker det
+  stoppas körningen. Antalet poängsatta punkter efter beskärningen redovisas
+  separat.
 - Känslighet: samma läsning på enbart årsmatchade punkter (1 215).
 
 **Celler.** Tillägg 2:s sex, med samma checkpoints (sha256 pinnade av
-tillägg 2:s manifest `c8d15427…`), samma kod och image: `im023_f5`,
-`im023_main`, `im023_control`, `r4`, `im023_prithvi_f5`,
+tillägg 2:s manifest `c8d15427…`) och samma modell- och inferenskod.
+Indexkoden är ny, så imagen byggs om och pinnas i ett eget steg. Cellerna:
+`im023_f5`, `im023_main`, `im023_control`, `r4`, `im023_prithvi_f5`,
 `im023_prithvi_control`.
 
 **Mått,** som i tillägg 2:s moment 4:
@@ -332,11 +339,11 @@ tillägg 2:s manifest `c8d15427…`), samma kod och image: `im023_f5`,
 - Fraktionshuvudet: argmax av tall/gran/löv mot LUCAS dominerande trädslag,
   och mixedness-AUC.
 
-**Jämförelser.** Parade skillnader med blockbootstrap (50 km-rutor,
-10 000 dragningar, seed 20260818), tvåsidigt 95 %-intervall, ingen
-Holm-korrektion:
+**Jämförelser.** Parade skillnader med blockbootstrap (50 km-rutor i
+EPSG:3006, tilldelade efter punktens koordinat, 10 000 dragningar, seed
+20260818), tvåsidigt 95 %-intervall, ingen Holm-korrektion:
 1. TESSERA f5 − main,
-2. TESSERA f5 − R4 (den publicerade modellen),
+2. TESSERA f5 − R4 (den serverade modellen),
 3. Prithvi f5 − Prithvi-kontrollen,
 4. Prithvi f5 − TESSERA f5.
 
