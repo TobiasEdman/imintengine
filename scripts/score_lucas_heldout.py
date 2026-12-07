@@ -22,12 +22,17 @@ without Holm. A difference is shown when the interval lies wholly on one
 side of 0. Any undefined draw (an F1 whose class has neither truth points
 nor predictions in the draw, amendment 1's ``f1_from_counts``; an agreement
 without dominated points) leaves the interval missing and draws no
-conclusion. The year-matched subset
-(``year_delta == 0``) is the sensitivity population.
+conclusion. An F1 whose class has fewer than 20 truth points in the
+population is not scored at all, as the validator's per-class F1. The
+year-matched subset (``year_delta == 0``) is the sensitivity population.
+Per cell, how many scored points sit on a tile with the 2016 frame is
+reported (descriptive).
 
 Fails loud unless the six per-point files cover the identical point set,
-every point is in the index with the index's truth, coordinates and year
-offset, and the index matches its sidecar. ``--out`` is created exclusively.
+every point is in the index with the index's truth, tile, coordinates, year
+offset and 2016 flag, the unscored index points are exactly those outside
+the validator's 504 px centre crop, and the index matches its sidecar.
+``--out`` is created exclusively.
 
     python scripts/score_lucas_heldout.py --index I --index-meta I.meta.json \
         --cell im023_f5=lucas-per-point-im023_f5.parquet ... --out scores.json
@@ -47,8 +52,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from imint.eval.fieldtruth import LUCAS_KEY, sha256_file  # noqa: E402
 from imint.schema.unified_schema import UNIFIED_CLASSES  # noqa: E402
+from build_lucas_heldout_index import TILE_SIZE_PX  # noqa: E402
 from race_rigor_stats import block_ids  # noqa: E402
 from score_nfi_amendment import f1_from_counts  # noqa: E402
+from validate_against_nfi import crop_offset  # noqa: E402
 from validate_against_lucas import (  # noqa: E402
     DOMINANT_TO_CLASS, FOREST_CLASSES, class_28_column, score_l2a_fraction, score_l2b,
 )
@@ -59,9 +66,9 @@ CELLS = ("im023_f5", "im023_main", "im023_control", "r4",
 #: Prithvi f5 − Prithvi control, Prithvi f5 − TESSERA f5.
 COMPARISONS = (("im023_f5", "im023_main"), ("im023_f5", "r4"),
                ("im023_prithvi_f5", "im023_prithvi_control"), ("im023_prithvi_f5", "im023_f5"))
-COMPARED_F1_CLASSES = (1, 2, 3, 4)
-METRICS = ("overall_accuracy", *(f"f1_{UNIFIED_CLASSES[c]}" for c in COMPARED_F1_CLASSES),
-           "fraction_argmax_agreement")
+#: Compared F1 metric -> its class: tallskog, granskog, lövskog, blandskog.
+F1_METRICS = {f"f1_{UNIFIED_CLASSES[c]}": c for c in (1, 2, 3, 4)}
+METRICS = ("overall_accuracy", *F1_METRICS, "fraction_argmax_agreement")
 PROTOCOL = {
     "block_km": 50,
     "block": "(floor(Easting / 50000), floor(Northing / 50000)), EPSG:3006, the point's own "
@@ -79,15 +86,21 @@ PROTOCOL = {
     "fraction_argmax_agreement": "argmax(tall, gran, trivial + adel) equals LUCAS forest_dominant, "
                                  "over class 1-4 points with a dominant species; undefined "
                                  "without such points",
+    "f1_min_support": "an F1 whose class has fewer than min_support truth points in the "
+                      "population is not scored (no value, no interval), as the validator",
     "num_classes": 28,
     "min_support": 20,
+    "tile_size_px": TILE_SIZE_PX,
+    "img_size": 504,
+    "unscored": "exactly the index points outside the validator's centre crop",
     "populations": {"primary": "every scored point", "year_matched": "year_delta == 0"},
 }
-PER_POINT_COLUMNS = (*LUCAS_KEY, "unified_class", "pred_class", "pred_class_raw", "split",
-                     "frac_tall", "frac_gran", "frac_trivial", "frac_adel", "frac_argmax",
-                     "forest_dominant", "is_mixed", "Easting", "Northing", "year_delta")
 #: Per-point values the index is the authority for.
-INDEX_CHECKED = ("unified_class", "Easting", "Northing", "year_delta")
+INDEX_CHECKED = ("unified_class", "tile_name", "Easting", "Northing", "tile_year", "year_delta",
+                 "has_frame_2016")
+PER_POINT_COLUMNS = (*LUCAS_KEY, *INDEX_CHECKED, "pred_class", "pred_class_raw", "split",
+                     "frac_tall", "frac_gran", "frac_trivial", "frac_adel", "frac_argmax",
+                     "forest_dominant", "is_mixed")
 
 
 def keyed(frame: pd.DataFrame, what: str) -> pd.DataFrame:
@@ -109,8 +122,8 @@ def align_cells(index: pd.DataFrame, cells: dict[str, pd.DataFrame]
     """The index rows of the scored points and each cell's rows, in one order.
 
     Raises unless every cell scored the identical point set, each of those
-    points is in the index, and each cell carries the index's truth class,
-    coordinates and year offset.
+    points is in the index, and each cell carries the index's ``INDEX_CHECKED``
+    values.
     """
     if set(cells) != set(CELLS):
         raise ValueError(f"cells {sorted(cells)} are not the pre-registered {sorted(CELLS)}")
@@ -139,6 +152,24 @@ def align_cells(index: pd.DataFrame, cells: dict[str, pd.DataFrame]
     return points, frames
 
 
+def crop_window() -> tuple[int, int]:
+    """``[start, stop)`` of the validator's centre crop in index ``(row, col)``."""
+    start = crop_offset(PROTOCOL["tile_size_px"], PROTOCOL["img_size"])
+    return start, start + min(PROTOCOL["img_size"], PROTOCOL["tile_size_px"])
+
+
+def assert_only_crop_drops(index: pd.DataFrame, points: pd.DataFrame) -> None:
+    """The scored points must be exactly the index points inside the crop
+    window, so a point lost for any other reason cannot pass as a border drop."""
+    start, stop = crop_window()
+    inside = index["row"].between(start, stop - 1) & index["col"].between(start, stop - 1)
+    expected, scored = _key_set(keyed(index[inside], "index")), _key_set(points)
+    if expected != scored:
+        raise ValueError(f"scored points are not the index points inside the [{start}, {stop}) "
+                         f"crop: {len(expected - scored)} inside it unscored, "
+                         f"{len(scored - expected)} outside it scored")
+
+
 def resampling(points: pd.DataFrame, *, seed: int, draws: int) -> tuple[np.ndarray, np.ndarray]:
     """Block code per point and the block rows to sum: row 0 every block once
     (the population itself), then ``draws`` resamples with replacement."""
@@ -160,6 +191,30 @@ def _ratio(numerator: np.ndarray, denominator: np.ndarray) -> np.ndarray:
         return np.where(denominator > 0, numerator / denominator, np.nan)
 
 
+def dominant_species(points: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Forest points (1-4) with a LUCAS dominant species, and that species' class."""
+    dominant = points["forest_dominant"].map(DOMINANT_TO_CLASS)
+    unknown = points["forest_dominant"].notna() & dominant.isna()
+    if unknown.any():
+        raise ValueError(f"forest_dominant values outside {sorted(DOMINANT_TO_CLASS)}: "
+                         f"{sorted(points.loc[unknown, 'forest_dominant'].unique())}")
+    dominated = (points["unified_class"].isin(FOREST_CLASSES) & dominant.notna()).to_numpy()
+    return dominated, dominant.fillna(0).to_numpy()
+
+
+def metric_support(points: pd.DataFrame) -> dict[str, int]:
+    """Each metric's denominator in the population: points, class points, dominated points."""
+    truth = points["unified_class"]
+    return {"overall_accuracy": len(points),
+            **{metric: int((truth == cls).sum()) for metric, cls in F1_METRICS.items()},
+            "fraction_argmax_agreement": int(dominant_species(points)[0].sum())}
+
+
+def is_scored(metric: str, support: int) -> bool:
+    """An F1 needs the validator's min_support truth points; the rest always score."""
+    return metric not in F1_METRICS or support >= PROTOCOL["min_support"]
+
+
 def metric_values(points: pd.DataFrame, frame: pd.DataFrame, codes: np.ndarray,
                   rows: np.ndarray) -> dict[str, np.ndarray]:
     """Each compared metric of one cell: index 0 the population, then one per draw."""
@@ -167,18 +222,13 @@ def metric_values(points: pd.DataFrame, frame: pd.DataFrame, codes: np.ndarray,
     pred = frame["pred_class"].to_numpy(dtype=np.int64)
     values = {"overall_accuracy": _ratio(_sums(truth == pred, codes, rows),
                                          _sums(np.ones(len(truth)), codes, rows))}
-    for cls in COMPARED_F1_CLASSES:
-        values[f"f1_{UNIFIED_CLASSES[cls]}"] = f1_from_counts(
+    for metric, cls in F1_METRICS.items():
+        values[metric] = f1_from_counts(
             _sums((truth == cls) & (pred == cls), codes, rows),
             _sums((truth != cls) & (pred == cls), codes, rows),
             _sums((truth == cls) & (pred != cls), codes, rows))
-    dominant = points["forest_dominant"].map(DOMINANT_TO_CLASS)
-    unknown = points["forest_dominant"].notna() & dominant.isna()
-    if unknown.any():
-        raise ValueError(f"forest_dominant values outside {sorted(DOMINANT_TO_CLASS)}: "
-                         f"{sorted(points.loc[unknown, 'forest_dominant'].unique())}")
-    dominated = (points["unified_class"].isin(FOREST_CLASSES) & dominant.notna()).to_numpy()
-    agree = dominated & (frame["frac_argmax"].to_numpy() == dominant.fillna(0).to_numpy())
+    dominated, dominant = dominant_species(points)
+    agree = dominated & (frame["frac_argmax"].to_numpy() == dominant)
     values["fraction_argmax_agreement"] = _ratio(_sums(agree, codes, rows),
                                                  _sums(dominated, codes, rows))
     return values
@@ -206,12 +256,23 @@ def compare(x: np.ndarray, y: np.ndarray, quantiles: list[float]) -> dict:
             "conclusion": conclusion}
 
 
+def not_scored(support: int) -> dict:
+    """A comparison of an F1 below min_support: no value, no interval, the reason."""
+    return {"x": None, "y": None, "difference": None, "interval": [None, None],
+            "undefined_draws": None, "shown": None,
+            "conclusion": f"not scored: support {support} < min_support {PROTOCOL['min_support']}"}
+
+
 def cell_report(frame: pd.DataFrame) -> dict:
-    """Amendment 2's moment-4 metrics of one cell, by the validator's functions."""
+    """Amendment 2's moment-4 metrics of one cell, by the validator's functions,
+    and how many of its points sit on a tile with the 2016 frame."""
     l2b = score_l2b(frame, num_classes=PROTOCOL["num_classes"],
                     min_support=PROTOCOL["min_support"])
+    frame_2016 = frame["has_frame_2016"].astype(bool)
     return {"hard_28_folded": l2b["all"], "class_28_column": class_28_column(frame)["all"],
-            "fraction": score_l2a_fraction(frame)}
+            "fraction": score_l2a_fraction(frame),
+            "has_frame_2016": {"present": int(frame_2016.sum()),
+                               "absent": int((~frame_2016).sum())}}
 
 
 def evaluate(points: pd.DataFrame, frames: dict[str, pd.DataFrame], mask: np.ndarray, *,
@@ -221,24 +282,34 @@ def evaluate(points: pd.DataFrame, frames: dict[str, pd.DataFrame], mask: np.nda
     cells = {name: frame[mask].reset_index(drop=True) for name, frame in frames.items()}
     codes, rows = resampling(sub, seed=seed, draws=draws)
     values = {name: metric_values(sub, frame, codes, rows) for name, frame in cells.items()}
+    support = metric_support(sub)
+    scored = {metric: is_scored(metric, support[metric]) for metric in METRICS}
+
+    def comparison(x: str, y: str, metric: str) -> dict:
+        result = (compare(values[x][metric], values[y][metric], quantiles) if scored[metric]
+                  else not_scored(support[metric]))
+        return dict(result, support=support[metric])
     return {
-        "points": len(sub), "blocks": rows.shape[1],
+        "points": len(sub), "blocks": rows.shape[1], "support": support,
         "cells": {name: dict(cell_report(frame), compared_metrics={
-            metric: _value(values[name][metric][0]) for metric in METRICS})
-            for name, frame in cells.items()},
-        "comparisons": [{"x": x, "y": y, "metrics": {
-            metric: compare(values[x][metric], values[y][metric], quantiles)
-            for metric in METRICS}} for x, y in COMPARISONS],
+            metric: _value(values[name][metric][0]) if scored[metric] else None
+            for metric in METRICS}) for name, frame in cells.items()},
+        "comparisons": [{"x": x, "y": y, "metrics": {metric: comparison(x, y, metric)
+                                                     for metric in METRICS}}
+                        for x, y in COMPARISONS],
     }
 
 
 def score(index: pd.DataFrame, cells: dict[str, pd.DataFrame], *, seed: int, draws: int,
           quantiles: list[float]) -> dict:
     points, frames = align_cells(index, cells)
+    assert_only_crop_drops(index, points)
     year_matched = (points["year_delta"] == 0).to_numpy()
+    start, stop = crop_window()
     return {
         "index_points": len(index), "scored_points": len(points),
         "unscored_index_points": len(index) - len(points),
+        "crop_window": {"start": start, "stop": stop},
         "populations": {
             "primary": evaluate(points, frames, np.ones(len(points), dtype=bool),
                                 seed=seed, draws=draws, quantiles=quantiles),

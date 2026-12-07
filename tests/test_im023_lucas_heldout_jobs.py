@@ -20,7 +20,8 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO), str(REPO / "scripts")]
 
 from imint.eval.nfi_amendment import BASE_MANIFEST_SHA256  # noqa: E402
-from score_lucas_heldout import CELLS  # noqa: E402
+from build_lucas_heldout_index import TILE_SIZE_PX  # noqa: E402
+from score_lucas_heldout import CELLS, PROTOCOL  # noqa: E402
 from tests.test_im023_eval2_jobs import (  # noqa: E402
     APPROVED_MANIFEST_SHA256, EVAL2, IMAGE, JOBS as EVAL2_JOBS, PROTECTED, QUOTA, SOURCE_SHA,
     assoc, container, env, heredoc, invocations, pod, run_code, script,
@@ -197,6 +198,13 @@ def test_validation_runs_amendment_2s_cells_flags_and_checkpoints_on_the_heldout
     assert env(load("validation"))["MANIFEST_SHA256"] == APPROVED_MANIFEST_SHA256
     assert env(load("validation"))["MANIFEST"] == \
         "/cephfs/nfi/im023_amendment2_2026-12-05/freeze/manifest.json"
+
+
+def test_the_scorers_crop_window_is_the_validation_jobs_crop():
+    """The scorer accepts as unscored only the points this crop drops."""
+    _, _, argv = call("validation")
+    assert int(flag(argv, "--img-size")) == PROTOCOL["img_size"]
+    assert PROTOCOL["tile_size_px"] == TILE_SIZE_PX == 512
 
 
 def test_scoring_reads_the_index_and_every_cells_published_per_point_file():

@@ -17,9 +17,9 @@ is reported as ``all`` and ``heldout``. Classes below ``--min-support`` →
 
 **Tiles.** An index that names each tile by absolute ``tile_path`` (the
 held-out index, whose tiles span several roots) is read from those paths; a
-missing tile fails the run and a ``--data-dir`` naming any tile differently
-is refused. Without ``tile_path`` the tile is ``<data-dir>/<tile_name>.npz``
-and points on absent tiles are dropped and counted, as before.
+missing tile fails the run and ``--data-dir`` is refused. Without
+``tile_path`` the tile is ``<data-dir>/<tile_name>.npz`` and points on absent
+tiles are dropped and counted, as before.
 
 **L2a — forest fraction (frac-head members only).** For forest points
 (``unified_class`` in 1-4):
@@ -107,8 +107,9 @@ DISTILL_SPLITS = ("test", "train")
 HELDOUT_SPLITS = ("heldout",)
 
 # Index columns copied onto each per-point record when the index has them:
-# the held-out scorer's block coordinates and the tile-minus-survey year.
-PER_POINT_INDEX_COLUMNS = ("Easting", "Northing", "tile_year", "year_delta")
+# the held-out scorer's block coordinates, the tile-minus-survey year and
+# whether the tile carries the 2016 frame.
+PER_POINT_INDEX_COLUMNS = ("Easting", "Northing", "tile_year", "year_delta", "has_frame_2016")
 
 
 def class_name(c: int) -> str:
@@ -126,11 +127,15 @@ def index_splits(df: pd.DataFrame) -> tuple[str, ...]:
                      f"nor {HELDOUT_SPLITS}")
 
 
-def fraction_argmax(tall, gran, trivial, adel) -> np.ndarray:
-    """Forest class (1 tall, 2 gran, 3 löv = trivial + adel) of the largest
-    fraction share; ties go to the first column."""
-    three = np.stack([np.asarray(tall, dtype=np.float64), np.asarray(gran, dtype=np.float64),
-                      np.add(trivial, adel, dtype=np.float64)], axis=-1)
+def forest_shares(tall, gran, trivial, adel) -> np.ndarray:
+    """``(..., 3)`` fraction shares: tall, gran, löv (= trivial + adel)."""
+    return np.stack([np.asarray(tall, dtype=np.float64), np.asarray(gran, dtype=np.float64),
+                     np.add(trivial, adel, dtype=np.float64)], axis=-1)
+
+
+def fraction_argmax(three: np.ndarray) -> np.ndarray:
+    """Forest class (1 tall, 2 gran, 3 löv) of the largest of ``forest_shares``;
+    ties go to the first column."""
     return np.asarray(FRACTION_ARGMAX_CLASSES)[np.argmax(three, axis=-1)]
 
 
@@ -246,19 +251,14 @@ def score_l2a_fraction(df: pd.DataFrame) -> dict:
     if forest.empty:
         return {"status": "no forest points"}
 
-    tall = forest["frac_tall"].to_numpy(dtype=np.float64)
-    gran = forest["frac_gran"].to_numpy(dtype=np.float64)
-    lov = (forest["frac_trivial"].to_numpy(dtype=np.float64)
-           + forest["frac_adel"].to_numpy(dtype=np.float64))
-    three = np.vstack([tall, gran, lov]).T  # columns: tall, gran, löv
+    three = forest_shares(*(forest[f"frac_{k}"].to_numpy() for k in
+                            ("tall", "gran", "trivial", "adel")))  # columns: tall, gran, löv
 
     # ── dominant-species argmax agreement (threshold-free) ──
     dominated = forest["forest_dominant"].notna().to_numpy()
     n_dom = int(dominated.sum())
     if n_dom:
-        argmax_cls = fraction_argmax(
-            tall, gran, forest["frac_trivial"].to_numpy(), forest["frac_adel"].to_numpy()
-        )[dominated]
+        argmax_cls = fraction_argmax(three[dominated])
         truth_cls = forest.loc[dominated, "forest_dominant"].map(
             DOMINANT_TO_CLASS
         ).to_numpy(dtype=np.int64)
@@ -438,8 +438,8 @@ def score_against_lucas(
                 rec["frac_gran"] = float(fracs[1, rr, cc])
                 rec["frac_trivial"] = float(fracs[2, rr, cc])
                 rec["frac_adel"] = float(fracs[3, rr, cc])
-                rec["frac_argmax"] = int(fraction_argmax(
-                    rec["frac_tall"], rec["frac_gran"], rec["frac_trivial"], rec["frac_adel"]))
+                rec["frac_argmax"] = int(fraction_argmax(forest_shares(
+                    rec["frac_tall"], rec["frac_gran"], rec["frac_trivial"], rec["frac_adel"])))
             if fold_28:
                 rec["pred_class_raw"] = rec["pred_class"]
                 rec["pred_class"] = int(fold_barrblandskog(
@@ -589,16 +589,14 @@ def resolve_tile_paths(index_df: pd.DataFrame, data_dir: str | None) -> pd.DataF
     """Attach each point's tile file; an index's own absolute ``tile_path`` wins.
 
     The held-out index spans several roots and names every tile: a relative or
-    missing path there fails the run (never a silent drop), and a ``data_dir``
-    that names any tile differently is refused as ambiguous. An index without
-    ``tile_path`` keeps the original behaviour: ``<data_dir>/<tile_name>.npz``,
-    points on absent tiles dropped and counted.
+    missing path there fails the run (never a silent drop), and ``data_dir``
+    is refused. An index without ``tile_path`` keeps the original behaviour:
+    ``<data_dir>/<tile_name>.npz``, points on absent tiles dropped and counted.
     """
     if "tile_path" in index_df.columns:
+        if data_dir is not None:
+            raise SystemExit("the LUCAS index names its tiles (tile_path); drop --data-dir")
         paths = index_df["tile_path"].astype(str)
-        if data_dir is not None and not paths.equals(index_df["tile_name"].map(
-                lambda name: os.path.join(data_dir, f"{name}.npz"))):
-            raise SystemExit("--data-dir disagrees with the LUCAS index's tile_path; drop it")
         relative = sorted(set(paths[~paths.map(os.path.isabs)]))
         missing = sorted(set(paths[~paths.map(os.path.isfile)]) - set(relative))
         if relative or missing:
@@ -640,8 +638,7 @@ def main() -> None:
                     help="parquet from L1 (lucas_tile_index.parquet)")
     ap.add_argument("--data-dir", default=None,
                     help="tile root; tile_path = <data-dir>/{tile_name}.npz. Required "
-                         "unless the index names its tiles (tile_path); then it must "
-                         "agree with every tile_path or is refused")
+                         "unless the index names its tiles (tile_path), then refused")
     ap.add_argument("--out", default="docs/data/lucas-validation.json")
     ap.add_argument("--skip-unscoreable", action="store_true",
                     help="record and skip tiles the dataset refuses (missing "
@@ -650,8 +647,8 @@ def main() -> None:
                     help="parquet: one row per scored point (point_id, "
                          "unified_class, pred_class, split, year, source, "
                          "+ 4 forest-channel values and their argmax, + "
-                         "Easting/Northing/tile_year/year_delta when the "
-                         "index has them)")
+                         "Easting/Northing/tile_year/year_delta/"
+                         "has_frame_2016 when the index has them)")
     ap.add_argument("--img-size", type=int, default=504,
                     help="inference crop (504 = 600M patch-14 on 512 tiles)")
     ap.add_argument("--num-classes", type=int, default=NUM_UNIFIED_CLASSES)

@@ -6,7 +6,9 @@ The index of the pre-registered reading "LUCAS på tiles utanför träningen"
 Tobias 2026-12-07). Same columns as ``lucas_tile_coverage.py``'s
 ``lucas_tile_index.parquet``, so ``validate_against_lucas.py`` scores it
 unchanged, plus ``tile_path`` (absolute: the tiles live under several
-roots), ``tile_year``, ``year_delta`` (tile year − survey year) and the
+roots), ``tile_year``, ``year_delta`` (tile year − survey year),
+``has_frame_2016`` (the tile's flag as the dataset reads it: evaluation
+tiles may lack the 2016 frame, and that must stay visible) and the
 evaluation root and role. ``split`` is ``heldout`` for every point.
 
 Rules (``RULES_VERSION``):
@@ -15,8 +17,8 @@ Rules (``RULES_VERSION``):
   ``(point_id, Year)``: ``point_id`` repeats across the 2018 and 2022 surveys.
 * Held-out tiles: the evaluation roots of the 2026-10-27 NFI freeze, from its
   manifest (``evaluation_roots``; each root's declared tile count and year
-  are checked) or given as repeated ``--root``. Tile names must be unique
-  across roots.
+  are checked). Tile names must be unique across roots, and every tile's
+  spectral cube must be 512 px wide (read from its .npy header alone).
 * A point counts only outside every training-tile footprint of any year:
   ``TileConfig(512).bbox_from_center`` at each ``tile_bbox_manifest.parquet``
   centre.
@@ -51,6 +53,7 @@ import io
 import json
 import os
 import sys
+import zipfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -92,17 +95,16 @@ RULES = {
 
 @dataclass(frozen=True)
 class EvaluationRoot:
-    """One declared root of held-out tiles.
+    """One root of held-out tiles as the freeze declared it.
 
     ``year`` is the year every tile must carry (a top-up root), ``None`` for
-    a mixed-year root. ``tiles`` is the count the freeze declared, ``None``
-    for a root given on the command line.
+    a mixed-year root; ``tiles`` is the declared tile count.
     """
 
     root: Path
     role: str
     year: int | None
-    tiles: int | None
+    tiles: int
 
 
 def file_identity(path: Path, expected_sha256: str) -> dict:
@@ -123,8 +125,22 @@ def roots_from_freeze(manifest: dict) -> list[EvaluationRoot]:
             for e in entries]
 
 
-def roots_from_cli(paths: list[str]) -> list[EvaluationRoot]:
-    return [EvaluationRoot(Path(p).absolute(), "cli", None, None) for p in paths]
+#: .npy header readers by format version (numpy's public API).
+NPY_HEADER_READERS = {(1, 0): np.lib.format.read_array_header_1_0,
+                      (2, 0): np.lib.format.read_array_header_2_0}
+
+
+def spectral_shape(path: Path) -> tuple[int, ...]:
+    """Shape of a tile's spectral cube (``spectral``, else ``image``, the key
+    the validator reads) from its .npy header alone, without reading the array."""
+    with zipfile.ZipFile(path) as archive:
+        key = "spectral.npy" if "spectral.npy" in archive.namelist() else "image.npy"
+        with archive.open(key) as stream:
+            version = np.lib.format.read_magic(stream)
+            if version not in NPY_HEADER_READERS:
+                raise ValueError(f"{path}: {key} has .npy format {version}")
+            shape, _, _ = NPY_HEADER_READERS[version](stream)
+    return shape
 
 
 def scorable_truth(truth: pd.DataFrame) -> pd.DataFrame:
@@ -154,10 +170,12 @@ def heldout_candidates(points: pd.DataFrame, roots: list[EvaluationRoot],
                        tile: TileConfig) -> tuple[pd.DataFrame, list[dict]]:
     """Every (point, held-out tile) pair with the point on the tile.
 
-    Returns the pairs (``point`` = the row's label in ``points``, a
-    RangeIndex position of the full truth) and one record per held-out tile. An unreadable tile, one without a resolvable bbox or
-    year, a top-up tile of another year, a root whose tile count differs
-    from the freeze, or a tile name seen in two roots raises.
+    Returns the pairs (``point`` is the row's label in ``points``, a
+    position in the full truth) and one record per held-out tile. Raises on
+    an unreadable tile, one without a resolvable bbox or year, a spectral
+    cube that is not ``tile.size_px`` square, a top-up tile of another year,
+    a root whose tile count differs from the freeze, or a tile name seen in
+    two roots.
     """
     pairs: list[pd.DataFrame] = []
     tiles: list[dict] = []
@@ -166,16 +184,21 @@ def heldout_candidates(points: pd.DataFrame, roots: list[EvaluationRoot],
         paths = [Path(p) for p in list_tile_paths(str(root.root))]
         if not paths:
             raise ValueError(f"evaluation root has no tiles: {root.root}")
-        if root.tiles is not None and len(paths) != root.tiles:
+        if len(paths) != root.tiles:
             raise ValueError(f"{root.root}: {len(paths)} tiles, the freeze declares {root.tiles}")
         for path in paths:
             name = path.stem
             if name in seen:
                 raise ValueError(f"tile name {name} in two roots: {seen[name]} and {path}")
             seen[name] = path
+            shape = spectral_shape(path)
+            if shape[-2:] != (tile.size_px, tile.size_px):
+                raise ValueError(f"{path}: spectral cube {shape}, not {tile.size_px} px square")
             with np.load(path, allow_pickle=False) as npz:
                 bbox = resolve_tile_bbox(name=name, tile=tile, npz_data=npz)
                 year = tile_year(npz)
+                # As unified_dataset reads it: an absent flag is no 2016 frame.
+                frame_2016 = int(npz.get("has_frame_2016", 0)) == 1
                 hit = colocate_plots(points, name=name, npz_data=npz, tile=tile,
                                      require_year_match=False)
             if bbox is None or year is None:
@@ -184,17 +207,19 @@ def heldout_candidates(points: pd.DataFrame, roots: list[EvaluationRoot],
                 raise ValueError(f"{path}: tile year {year} in the {root.year} root {root.root}")
             centre_e = (bbox["west"] + bbox["east"]) / 2
             centre_n = (bbox["south"] + bbox["north"]) / 2
-            tiles.append({"tile_name": name, "root": str(root.root), "year": year})
+            tiles.append({"tile_name": name, "root": str(root.root), "year": year,
+                          "has_frame_2016": frame_2016})
             if hit.empty:
                 continue
             pairs.append(pd.DataFrame({
                 "point": hit.index.to_numpy(), "tile_name": name, "tile_path": str(path),
-                "tile_year": year, "evaluation_root": str(root.root), "root_role": root.role,
+                "tile_year": year, "has_frame_2016": frame_2016,
+                "evaluation_root": str(root.root), "root_role": root.role,
                 "row": hit["row"].to_numpy(), "col": hit["col"].to_numpy(),
                 "centre_e": centre_e, "centre_n": centre_n,
             }))
-    columns = ["point", "tile_name", "tile_path", "tile_year", "evaluation_root", "root_role",
-               "row", "col", "centre_e", "centre_n"]
+    columns = ["point", "tile_name", "tile_path", "tile_year", "has_frame_2016",
+               "evaluation_root", "root_role", "row", "col", "centre_e", "centre_n"]
     frame = pd.concat(pairs, ignore_index=True) if pairs else pd.DataFrame(columns=columns)
     return frame, tiles
 
@@ -223,6 +248,7 @@ def assemble_index(points: pd.DataFrame, chosen: pd.DataFrame) -> pd.DataFrame:
     index["tile_path"] = chosen["tile_path"].to_numpy()
     index["tile_year"] = chosen["tile_year"].astype("int64").to_numpy()
     index["year_delta"] = (index["tile_year"] - index["Year"].astype("int64")).astype("int64")
+    index["has_frame_2016"] = chosen["has_frame_2016"].astype(bool).to_numpy()
     index["evaluation_root"] = chosen["evaluation_root"].to_numpy()
     index["root_role"] = chosen["root_role"].to_numpy()
     return index.sort_values(["tile_name", *LUCAS_KEY], kind="mergesort").reset_index(drop=True)
@@ -288,7 +314,10 @@ def build_index(truth: pd.DataFrame, training: pd.DataFrame, roots: list[Evaluat
         "tiles_by_year": {str(y): n for y, n in sorted(Counter(t["year"] for t in tiles).items())},
         "heldout_tiles": len(tiles),
         "heldout_tiles_with_points": int(index["tile_name"].nunique()),
-        "survey_years": {str(y): int(n) for y, n in index["Year"].value_counts().sort_index().items()},
+        "has_frame_2016": {"tiles": sum(t["has_frame_2016"] for t in tiles),
+                           "points": int(index["has_frame_2016"].sum())},
+        "survey_years": {str(y): int(n)
+                         for y, n in index["Year"].value_counts().sort_index().items()},
     }
     return index, summary
 
@@ -308,19 +337,14 @@ def main() -> None:
     ap.add_argument("--training-manifest", type=Path, required=True,
                     help="tile_bbox_manifest.parquet: the training tiles' centres")
     ap.add_argument("--training-manifest-sha256", required=True)
-    roots = ap.add_mutually_exclusive_group(required=True)
-    roots.add_argument("--freeze-manifest", type=Path,
-                       help="NFI freeze manifest whose evaluation_roots are the held-out tiles")
-    roots.add_argument("--root", action="append",
-                       help="a held-out tile root (repeat for several)")
-    ap.add_argument("--freeze-manifest-sha256", help="required with --freeze-manifest")
+    ap.add_argument("--freeze-manifest", type=Path, required=True,
+                    help="NFI freeze manifest whose evaluation_roots are the held-out tiles")
+    ap.add_argument("--freeze-manifest-sha256", required=True)
     ap.add_argument("--expected-counts", type=Path, required=True,
                     help="the committed pre-registered count (stop rule)")
     ap.add_argument("--out", type=Path, required=True,
                     help="index parquet; the sidecar is <out>.meta.json")
     args = ap.parse_args()
-    if (args.freeze_manifest is None) != (args.freeze_manifest_sha256 is None):
-        ap.error("--freeze-manifest and --freeze-manifest-sha256 go together")
     meta_path = args.out.with_name(args.out.name + ".meta.json")
     for path in (args.out, meta_path):
         if path.exists():
@@ -329,15 +353,11 @@ def main() -> None:
     inputs = {"truth": file_identity(args.truth, args.truth_sha256),
               "training_manifest": file_identity(args.training_manifest,
                                                  args.training_manifest_sha256),
+              "freeze_manifest": file_identity(args.freeze_manifest, args.freeze_manifest_sha256),
               "expected_counts": {"path": str(args.expected_counts),
                                   "bytes": args.expected_counts.stat().st_size,
                                   "sha256": sha256_file(args.expected_counts)}}
-    if args.freeze_manifest is not None:
-        inputs["freeze_manifest"] = file_identity(args.freeze_manifest,
-                                                  args.freeze_manifest_sha256)
-        evaluation_roots = roots_from_freeze(json.loads(args.freeze_manifest.read_text()))
-    else:
-        evaluation_roots = roots_from_cli(args.root)
+    evaluation_roots = roots_from_freeze(json.loads(args.freeze_manifest.read_text()))
     expected = load_expected_counts(json.loads(args.expected_counts.read_text()))
 
     tile = TileConfig(size_px=TILE_SIZE_PX)

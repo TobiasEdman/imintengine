@@ -3,9 +3,10 @@
 scripts/build_lucas_heldout_index.py, pre-registered in
 docs/experiments/class-separability/retrain_five_forest.md ("LUCAS på tiles
 utanför träningen"): points outside every training footprint, class −1
-dropped, crops only on a same-year tile, other classes on the nearest year
-(tie → earlier year, then nearest centre), and a stop when the counts differ
-from the pre-registered ones. Every tile here is a real .npz in tmp_path.
+dropped, crops (11–21) only on a same-year tile, other classes on the nearest
+year (tie → earlier year, then nearest centre), 512 px tiles, the 2016-frame
+flag carried per point, and a stop when the counts differ from the
+pre-registered ones. Every tile here is a real .npz in tmp_path.
 """
 from __future__ import annotations
 
@@ -32,13 +33,17 @@ A = (500_000, 6_600_000)      # 2022
 B = (502_000, 6_600_000)      # 2022, overlaps A
 C = (601_000, 6_600_000)      # 2022, overlaps the training tile T
 D = (700_000, 6_600_000)      # two tiles: 2018 and 2021
-E = (800_000, 6_600_000)      # two tiles: 2018 and 2022
+E = (800_000, 6_600_000)      # two tiles: 2018 and 2022, the 2022 one first by name
 T = (600_000, 6_600_000)      # training tile, year 2019
 
 
-def write_tile(path: Path, centre: tuple[int, int], year: int) -> Path:
-    np.savez(path, easting=np.int64(centre[0]), northing=np.int64(centre[1]),
-             year=np.int64(year), spectral=np.zeros((1, 4, 4), dtype=np.float32))
+def write_tile(path: Path, centre: tuple[int, int], year: int, *, size: int = 512,
+               frame_2016: int | None = None) -> Path:
+    arrays = {"easting": np.int64(centre[0]), "northing": np.int64(centre[1]),
+              "year": np.int64(year), "spectral": np.zeros((1, size, size), dtype=np.uint8)}
+    if frame_2016 is not None:
+        arrays["has_frame_2016"] = np.int64(frame_2016)
+    np.savez(path, **arrays)
     return path
 
 
@@ -57,12 +62,14 @@ def world(tmp_path):
     mixed, top2018, top2021 = (tmp_path / name for name in ("mixed", "top2018", "top2021"))
     for root in (mixed, top2018, top2021):
         root.mkdir()
-    write_tile(mixed / "a.npz", A, 2022)
-    write_tile(mixed / "b.npz", B, 2022)
+    write_tile(mixed / "a.npz", A, 2022, frame_2016=1)
+    write_tile(mixed / "b.npz", B, 2022, frame_2016=0)
     write_tile(mixed / "c.npz", C, 2022)
-    write_tile(mixed / "e2022.npz", E, 2022)
+    # Same centre: only the tile year can break the tie, and by name the
+    # 2022 tile would win.
+    write_tile(mixed / "e_a2022.npz", E, 2022)
     write_tile(top2018 / "d2018.npz", D, 2018)
-    write_tile(top2018 / "e2018.npz", E, 2018)
+    write_tile(top2018 / "e_b2018.npz", E, 2018)
     write_tile(top2021 / "d2021.npz", D, 2021)
     rows = [
         truth_row("near_b", 1, 501_500, 6_600_005, dominant="tall"),   # on A and B, nearer B
@@ -73,6 +80,10 @@ def world(tmp_path):
         truth_row("crop_same", 11, 499_000, 6_600_005),                # vete 2022 on A (2022)
         truth_row("crop_other", 12, 700_005, 6_600_005),               # korn 2022 on D 2018/2021 only
         truth_row("nearest", 3, 700_005, 6_600_005, dominant="lov"),   # 2022 → D 2021
+        # The crop boundary: 10 and 22 are not crops, 21 is; all only on D 2018/2021.
+        truth_row("water_other", 10, 700_015, 6_600_005),
+        truth_row("majs_other", 21, 700_025, 6_600_005),
+        truth_row("hygge_other", 22, 700_035, 6_600_005),
         truth_row("tie", 4, 800_005, 6_600_005, year=2020),            # 2020 → E 2018 (tie with 2022)
         truth_row("nowhere", 1, 900_000, 6_600_000, dominant="tall"),  # on no held-out tile
     ]
@@ -105,12 +116,20 @@ def test_crops_only_on_a_tile_of_their_survey_year(world):
     assert index.loc["crop_same", "tile_name"] == "a"
     assert index.loc["crop_same", "year_delta"] == 0
     assert "crop_other" not in index.index        # korn 2022 has only 2018/2021 tiles
+    assert "majs_other" not in index.index        # majs (21) is the last crop class
+
+
+def test_classes_10_and_22_are_not_crops_and_take_the_nearest_year(world):
+    index = build(world)
+    for point_id in ("water_other", "hygge_other"):
+        assert index.loc[point_id, ["tile_name", "year_delta"]].tolist() == ["d2021", -1]
 
 
 def test_other_classes_take_the_nearest_year_and_a_tie_takes_the_earlier(world):
     index = build(world)
     assert index.loc["nearest", ["tile_name", "tile_year", "year_delta"]].tolist() == ["d2021", 2021, -1]
-    assert index.loc["tie", ["tile_name", "tile_year", "year_delta"]].tolist() == ["e2018", 2018, -2]
+    assert index.loc["tie", ["tile_name", "tile_year", "year_delta"]].tolist() == \
+        ["e_b2018", 2018, -2]
 
 
 def test_same_year_tiles_go_to_the_nearest_centre(world):
@@ -122,7 +141,7 @@ def test_same_year_tiles_go_to_the_nearest_centre(world):
 def test_row_col_tile_path_and_columns_follow_the_repo_convention(world):
     index = build(world)
     for point_id, row in index.iterrows():
-        centre = {"a": A, "b": B, "c": C, "d2021": D, "e2018": E}[row["tile_name"]]
+        centre = {"a": A, "b": B, "c": C, "d2021": D, "e_b2018": E}[row["tile_name"]]
         bbox = TILE.bbox_from_center(*centre)
         assert point_to_pixel(row["Easting"], row["Northing"], bbox, TILE.size_px) == \
             (row["row"], row["col"]), point_id
@@ -133,6 +152,27 @@ def test_row_col_tile_path_and_columns_follow_the_repo_convention(world):
               "unified_class", "unified_name", "forest_dominant", "is_mixed", "lc1_perc", "lu1",
               "row", "col", "split"]
     assert set(legacy) <= set(index.reset_index().columns)
+
+
+def test_the_2016_frame_flag_is_carried_per_point_as_the_dataset_reads_it(world):
+    index = build(world)
+    # a: flag 1; b: flag 0; every other tile carries no flag, which the dataset reads as 0.
+    assert index["has_frame_2016"].to_dict() == {
+        p: p in ("near_a", "crop_same") for p in index.index}
+
+
+def test_a_tile_that_is_not_512_px_is_refused(world):
+    write_tile(world["tmp"] / "mixed" / "c.npz", C, 2022, size=256)
+    with pytest.raises(ValueError, match=r"spectral cube \(1, 256, 256\), not 512 px square"):
+        build(world)
+
+
+def test_the_width_is_read_from_the_npy_header_alone(tmp_path):
+    path = tmp_path / "t.npz"
+    np.savez_compressed(path, spectral=np.zeros((6, 3, 512, 512), dtype=np.float16), year=1)
+    assert builder.spectral_shape(path) == (6, 3, 512, 512)
+    np.savez(path, image=np.zeros((2, 8, 8), dtype=np.float32))
+    assert builder.spectral_shape(path) == (2, 8, 8)
 
 
 def test_point_id_repeating_across_surveys_is_two_points(world):
@@ -152,19 +192,21 @@ def expected_counts(per_class: dict[int, int], year_matched: int) -> dict:
             "total": sum(per_class.values()), "year_matched_total": year_matched}
 
 
-#: near_b 1, near_a 2, off_training 10, crop_same 11, nearest 3, tie 4.
-PER_CLASS = {1: 1, 2: 1, 3: 1, 4: 1, 10: 1, 11: 1}
+#: near_b 1, near_a 2, off_training and water_other 10, crop_same 11,
+#: nearest 3, tie 4, hygge_other 22.
+PER_CLASS = {1: 1, 2: 1, 3: 1, 4: 1, 10: 2, 11: 1, 22: 1}
 
 
 def test_counts_equal_to_the_preregistration_pass(world):
     index, _ = builder.build_index(load_truth(world["truth"]), pd.read_parquet(world["training"]),
                                    world["roots"], TILE)
     counts = builder.check_counts(index, builder.load_expected_counts(expected_counts(PER_CLASS, 4)))
-    assert counts["matches_preregistered"] and counts["total"] == 6 and counts["year_matched_total"] == 4
+    assert counts["matches_preregistered"]
+    assert counts["total"] == 8 and counts["year_matched_total"] == 4
 
 
 @pytest.mark.parametrize("per_class,year_matched,message", [
-    ({**PER_CLASS, 10: 2}, 4, "class 10 (vatten): index 1, pre-registered 2"),
+    ({**PER_CLASS, 10: 3}, 4, "class 10 (vatten): index 2, pre-registered 3"),
     ({**PER_CLASS, 12: 1}, 4, "class 12 (korn): index 0, pre-registered 1"),
     (PER_CLASS, 5, "year-matched: index 4, pre-registered 5"),
 ])
@@ -256,15 +298,16 @@ def run_cli(world, monkeypatch, counts: dict, *extra: str) -> Path:
 def test_cli_writes_the_index_and_a_sidecar_with_input_digests(world, monkeypatch):
     out = run_cli(world, monkeypatch, expected_counts(PER_CLASS, 4))
     meta = json.loads(out.with_name(out.name + ".meta.json").read_text())
-    assert meta["index"]["sha256"] == sha256(out) and meta["index"]["rows"] == 6
+    assert meta["index"]["sha256"] == sha256(out) and meta["index"]["rows"] == 8
     assert meta["inputs"]["truth"]["sha256"] == sha256(world["truth"])
     assert meta["inputs"]["training_manifest"]["sha256"] == sha256(world["training"])
     assert set(meta["inputs"]) == {"truth", "training_manifest", "freeze_manifest", "expected_counts"}
     assert meta["rules_version"] == builder.RULES_VERSION and meta["counts"]["matches_preregistered"]
     assert sorted(meta["tiles_by_root"].values()) == [1, 2, 4]
     assert meta["on_training_footprint"] == 1 and meta["excluded_class_minus_1"] == 1
-    assert meta["crops_only_on_other_year_tiles"] == 1
-    assert len(pd.read_parquet(out)) == 6
+    assert meta["crops_only_on_other_year_tiles"] == 2
+    assert meta["has_frame_2016"] == {"tiles": 1, "points": 2}
+    assert len(pd.read_parquet(out)) == 8
     # Never overwritten.
     with pytest.raises(SystemExit, match="refusing to overwrite"):
         run_cli(world, monkeypatch, expected_counts(PER_CLASS, 4))

@@ -27,7 +27,8 @@ CLASSES = (1, 2, 3, 4, 10)
 
 
 def make_index(n_blocks: int = 8, per_block: int = 30, seed: int = 0) -> pd.DataFrame:
-    """Points spread over ``n_blocks`` 50 km squares, every class in every block."""
+    """Points spread over ``n_blocks`` 50 km squares, every class in every block,
+    every point inside the 504 px crop; even blocks' tiles carry the 2016 frame."""
     rng = np.random.default_rng(seed)
     rows = []
     for block in range(n_blocks):
@@ -39,7 +40,8 @@ def make_index(n_blocks: int = 8, per_block: int = 30, seed: int = 0) -> pd.Data
                 "Northing": 6_500_000 + rng.uniform(0, 49_000),
                 "unified_class": cls, "unified_name": scorer.UNIFIED_CLASSES[cls],
                 "forest_dominant": DOMINANT.get(cls), "is_mixed": cls == 4,
-                "row": i, "col": i, "split": "heldout", "tile_year": 2022 - (i % 3 == 0),
+                "row": 50 + i, "col": 60 + i, "split": "heldout",
+                "tile_year": 2022 - (i % 3 == 0), "has_frame_2016": block % 2 == 0,
             })
     index = pd.DataFrame(rows)
     index["year_delta"] = index["tile_year"] - index["Year"]
@@ -50,8 +52,9 @@ def per_point(index: pd.DataFrame, pred: np.ndarray, argmax: np.ndarray | None =
     """A validator dump (--fraction --fold-28) with the given folded predictions."""
     argmax = pred.clip(1, 3) if argmax is None else argmax
     fractions = np.array([FRACTIONS[int(a)] for a in argmax])
-    frame = index[["point_id", "Year", "unified_class", "unified_name", "split", "forest_dominant",
-                   "is_mixed", "Easting", "Northing", "tile_year", "year_delta"]].copy()
+    frame = index[["point_id", "Year", "tile_name", "unified_class", "unified_name", "split",
+                   "forest_dominant", "is_mixed", "Easting", "Northing", "tile_year", "year_delta",
+                   "has_frame_2016"]].copy()
     frame["pred_class"] = pred
     frame["pred_class_raw"] = pred
     for column, values in zip(("frac_tall", "frac_gran", "frac_trivial", "frac_adel"), fractions.T):
@@ -160,13 +163,15 @@ def test_seed_determinism():
 
 def test_undefined_draws_leave_no_interval_and_no_conclusion():
     index = make_index()
-    # lövskog only in block 0, and main predicts it only there: a draw without
-    # block 0 has neither lövskog truth nor a lövskog prediction from main.
-    index.loc[(index["unified_class"] == 3) & ~index["point_id"].str.startswith("0-"),
-              ["unified_class", "forest_dominant"]] = [10, None]
+    # 24 lövskog points (>= min_support), all in block 0, and main predicts it
+    # only there: a draw without block 0 has neither lövskog truth nor a
+    # lövskog prediction from main.
+    index.loc[index["unified_class"] == 3, ["unified_class", "forest_dominant"]] = [10, None]
+    index.loc[index["point_id"].isin([f"0-{i}" for i in range(24)]),
+              ["unified_class", "forest_dominant"]] = [3, "lov"]
     result = run(index, cells_from(index, {"im023_f5": noisy(index, 0.3, 4)}))
     lov = comparison(result, "im023_f5", "im023_main")["f1_lövskog"]
-    assert lov["undefined_draws"] > 0
+    assert lov["support"] == 24 and lov["undefined_draws"] > 0
     assert lov["interval"] == [None, None] and lov["shown"] is None
     assert lov["conclusion"] == "no conclusion: undefined draws"
     assert lov["difference"] is not None             # the population itself is defined
@@ -212,24 +217,84 @@ def test_cells_must_cover_the_identical_point_set():
         run(index, cells)
 
 
-def test_points_must_be_the_index_points_with_the_index_truth():
+def test_points_must_be_the_index_points():
     index = make_index()
     with pytest.raises(ValueError, match="not in the index"):
         run(index.iloc[1:], cells_from(index, {}))
-    cells = cells_from(index, {})
-    cells["im023_control"].loc[0, "unified_class"] = 10
-    with pytest.raises(ValueError, match="im023_control: unified_class differs from the index"):
-        run(index, cells)
     with pytest.raises(ValueError, match="not the pre-registered"):
         run(index, {k: v for k, v in cells_from(index, {}).items() if k != "r4"})
 
 
-def test_unscored_index_points_are_counted_not_scored():
+@pytest.mark.parametrize("column,value", [
+    ("unified_class", 10), ("tile_name", "another_tile"), ("Easting", 1.0), ("Northing", 1.0),
+    ("tile_year", 1999), ("year_delta", 5), ("has_frame_2016", True),
+])
+def test_each_cell_must_carry_the_index_values(column, value):
     index = make_index()
-    cropped = index.iloc[5:]
-    result = run(index, cells_from(cropped, {}))
+    cells = cells_from(index, {})
+    row = int(np.flatnonzero(~index["has_frame_2016"].to_numpy())[0])
+    cells["im023_control"].loc[row, column] = value
+    with pytest.raises(ValueError, match=f"im023_control: {column} differs from the index"):
+        run(index, cells)
+
+
+def test_unscored_index_points_are_exactly_the_crop_border():
+    assert scorer.crop_window() == (4, 508)
+    index = make_index()
+    border = index["point_id"].isin(["0-0", "1-1", "2-2", "3-3", "4-4"])
+    index.loc[border, "row"] = [3, 508, 100, 100, 0]
+    index.loc[border, "col"] = [100, 100, 3, 508, 511]
+    result = run(index, cells_from(index[~border], {}))
     assert (result["index_points"], result["scored_points"], result["unscored_index_points"]) == \
         (len(index), len(index) - 5, 5)
+    assert result["crop_window"] == {"start": 4, "stop": 508}
+
+
+def test_a_point_lost_inside_the_crop_cannot_pass_as_a_border_drop():
+    index = make_index()
+    with pytest.raises(ValueError, match="1 inside it unscored, 0 outside it scored"):
+        run(index, cells_from(index.iloc[1:], {}))
+    edge = index.copy()
+    edge.loc[0, "row"] = 508
+    with pytest.raises(ValueError, match="0 inside it unscored, 1 outside it scored"):
+        run(edge, cells_from(index, {}))
+    edge.loc[0, ["row", "col"]] = [4, 507]           # the window's own edges are inside
+    assert run(edge, cells_from(index, {}))["unscored_index_points"] == 0
+
+
+@pytest.mark.parametrize("support,scored", [(19, False), (20, True)])
+def test_an_f1_below_min_support_gets_no_value_and_no_interval(support, scored):
+    index = make_index()
+    lov = np.flatnonzero(index["unified_class"].to_numpy() == 3)
+    index.loc[lov[support:], ["unified_class", "forest_dominant"]] = [10, None]
+    result = run(index, cells_from(index, {"im023_f5": noisy(index, 0.3, 9)}))
+    population = result["populations"]["primary"]
+    lov_f1 = comparison(result, "im023_f5", "im023_main")["f1_lövskog"]
+    assert population["support"]["f1_lövskog"] == lov_f1["support"] == support
+    if scored:
+        assert lov_f1["interval"][0] is not None and lov_f1["x"] is not None
+        assert population["cells"]["im023_f5"]["compared_metrics"]["f1_lövskog"] is not None
+    else:
+        assert lov_f1["x"] is None and lov_f1["difference"] is None
+        assert lov_f1["interval"] == [None, None] and lov_f1["shown"] is None
+        assert lov_f1["conclusion"] == "not scored: support 19 < min_support 20"
+        assert population["cells"]["im023_f5"]["compared_metrics"]["f1_lövskog"] is None
+        # The validator's own per-class report says the same.
+        per_class = population["cells"]["im023_f5"]["hard_28_folded"]["per_class"]
+        assert per_class["lövskog"]["status"] == "insufficient support"
+    # The other F1s keep their intervals.
+    assert comparison(result, "im023_f5", "im023_main")["f1_tallskog"]["interval"][0] is not None
+
+
+def test_each_cell_reports_its_points_on_tiles_with_the_2016_frame():
+    index = make_index()
+    result = run(index, cells_from(index, {}))
+    for population, mask in (("primary", np.ones(len(index), dtype=bool)),
+                             ("year_matched", index["year_delta"].to_numpy() == 0)):
+        present = int(index.loc[mask, "has_frame_2016"].sum())
+        for cell in scorer.CELLS:
+            assert result["populations"][population]["cells"][cell]["has_frame_2016"] == \
+                {"present": present, "absent": int(mask.sum()) - present}
 
 
 def test_year_matched_population_is_year_delta_zero():

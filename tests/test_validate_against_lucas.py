@@ -314,11 +314,11 @@ def test_a_missing_or_relative_index_tile_fails_instead_of_dropping(tmp_path):
         val.resolve_tile_paths(df, None)
 
 
-def test_data_dir_must_agree_with_the_index_tile_path(tmp_path):
+def test_data_dir_is_refused_when_the_index_names_its_tiles(tmp_path):
     df, _ = _named_index(tmp_path, [("a", "root1"), ("b", "root1")])
-    assert len(val.resolve_tile_paths(df, str(tmp_path / "root1"))) == 2
-    with pytest.raises(SystemExit, match="disagrees"):
-        val.resolve_tile_paths(df, str(tmp_path / "elsewhere"))
+    # Even a --data-dir naming the very same files: the index decides.
+    with pytest.raises(SystemExit, match="drop --data-dir"):
+        val.resolve_tile_paths(df, str(tmp_path / "root1"))
 
 
 def test_without_tile_path_data_dir_resolves_and_drops_as_before(tmp_path):
@@ -346,7 +346,8 @@ def test_heldout_index_reports_a_heldout_split_and_rejects_a_mix():
 
 def test_per_point_carries_index_coordinates_year_offset_and_fraction_argmax():
     df = _l2a_index().assign(Easting=[1.0, 2.0, 3.0, 4.0], Northing=[5.0, 6.0, 7.0, 8.0],
-                             tile_year=2021, year_delta=-1)
+                             tile_year=2021, year_delta=-1,
+                             has_frame_2016=[True, False, True, False])
     sink: list = []
     val.score_against_lucas(df, _mock_frac_predict, num_classes=28, min_support=1,
                             is_fraction=True, tile_years={"tileA": 2022}, per_point_sink=sink)
@@ -354,10 +355,12 @@ def test_per_point_carries_index_coordinates_year_offset_and_fraction_argmax():
     assert out["Easting"].tolist() == [1.0, 2.0, 3.0, 4.0]
     assert out["Northing"].tolist() == [5.0, 6.0, 7.0, 8.0]
     assert set(out["year_delta"]) == {-1} and set(out["tile_year"]) == {2021}
+    assert out["has_frame_2016"].tolist() == [True, False, True, False]
     # tall, gran, löv (trivial + adel) dominant; the mixed point's löv is 0.2 + 0.2 > 0.3
     assert out["frac_argmax"].tolist() == [1, 2, 3, 3]
 
 
 def test_fraction_argmax_sums_trivial_and_adel_and_ties_go_to_the_first():
-    assert val.fraction_argmax([0.3, 0.3, 0.2], [0.3, 0.4, 0.2], [0.2, 0.0, 0.1], [0.2, 0.0, 0.1]
-                               ).tolist() == [3, 2, 1]
+    three = val.forest_shares([0.3, 0.3, 0.2], [0.3, 0.4, 0.2], [0.2, 0.0, 0.1], [0.2, 0.0, 0.1])
+    assert three[:, 2].tolist() == pytest.approx([0.4, 0.0, 0.2])
+    assert val.fraction_argmax(three).tolist() == [3, 2, 1]

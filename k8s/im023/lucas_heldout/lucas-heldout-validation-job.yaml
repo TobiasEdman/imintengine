@@ -41,7 +41,7 @@ spec:
       labels: {app: lucas-heldout-evaluation, task: "0188", purpose: im023-eval}
     spec:
       restartPolicy: Never
-      activeDeadlineSeconds: 28800   # 8 h: amendment 2's LUCAS took 10 h on 4,263 tiles
+      activeDeadlineSeconds: 28800   # 8 h cap; about 3 h expected for about 1,300 tiles
       automountServiceAccountToken: false
       nodeSelector: {accelerator: nvidia-gtx-2080ti}
       securityContext:

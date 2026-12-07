@@ -104,7 +104,8 @@ def test_real_cli_disk_output(tmp_path,monkeypatch,kind,mixed):
     cli=[kind,'--checkpoint','unused','--'+('plot' if kind=='nfi' else 'lucas')+'-index',
          str(idx),'--out',str(out),'--skip-unscoreable','--img-size','8',
          '--dump-per-'+('plot' if kind=='nfi' else 'point'),str(dump)]
-    if kind=='lucas': cli += ['--data-dir',str(tmp_path),'--min-support','1']
+    # The LUCAS index names its tiles (tile_path), so --data-dir is refused.
+    if kind=='lucas': cli += ['--min-support','1']
     # Patch heavyweight model construction/forward only. NPZ preprocessing,
     # real S1 typed error, scoring, parquet and JSON output execute unchanged.
     monkeypatch.setattr(mod if kind=='nfi' else mod.van,'make_model_predict_fn',
