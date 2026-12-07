@@ -204,6 +204,8 @@ def smoke_model() -> None:
         "scripts/infer_nfi_amendment_f5.py",
         "scripts/score_nfi_amendment_f5.py",
         "scripts/validate_against_lucas.py",
+        "scripts/build_lucas_heldout_index.py",
+        "scripts/score_lucas_heldout.py",
     ):
         _load_script(source_root / relative)
 
