@@ -24,9 +24,8 @@
 # Writes: /cephfs/ladder_eval/im023/lucas_heldout_2026-12-07/index/ only; the
 # index and its .meta.json are created exclusively. The log shows point
 # counts only. Root, as the other IM-023 eval Jobs.
-# Placeholders, filled in the pin commit after the merge:
-#   REPLACE_WITH_SEALED_IMAGE_DIGEST  the published image's digest
-#   REPLACE_WITH_MERGED_SHA           the commit baked into that image
+# Pinned 2026-12-07 (task 0189): the image build-pipeline-images published and
+# signed for 2a289bc (run 47928058887), and that commit.
 # Not applied by the author:
 #   kubectl --context ice create --dry-run=server -f <this file>
 apiVersion: batch/v1
@@ -59,7 +58,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: run
-          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:4425cfb5788205459b221db409617346454215ab80e0416434f95266f6666a3f
           imagePullPolicy: IfNotPresent
           command: ["bash", "-c"]
           args:
@@ -97,8 +96,8 @@ spec:
               echo "=== done — $(date -u) ==="
           env:
             # The image again, and the commit baked into it, for the preflight.
-            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST"}
-            - {name: SOURCE_GIT_SHA, value: REPLACE_WITH_MERGED_SHA}
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:4425cfb5788205459b221db409617346454215ab80e0416434f95266f6666a3f"}
+            - {name: SOURCE_GIT_SHA, value: 2a289bcc7e384fa6aae1e173c258ffcaf1ad3e39}
             # The pre-registration's inputs: truth eac52622..., training tiles d5b5031b...,
             # and the freeze (imint.eval.nfi_amendment.BASE_MANIFEST_SHA256).
             - {name: TRUTH_SHA256, value: eac52622d83450abdeac6cb2b1288be1e0b583325eba2002104ebf10b1e3c9ff}
