@@ -22,9 +22,8 @@
 # only (results stay private). Each cell's JSON and per-point parquet are
 # then copied by exclusive create. A cell that fails after the preflight is
 # reported, the next still runs, and the Job fails at the end.
-# Placeholders, filled in the pin commit after the merge:
-#   REPLACE_WITH_SEALED_IMAGE_DIGEST  the published image's digest
-#   REPLACE_WITH_MERGED_SHA           the commit baked into that image
+# Pinned 2026-12-07 (task 0189): the image build-pipeline-images published and
+# signed for 2a289bc (run 47928058887), and that commit.
 # Not applied by the author:
 #   kubectl --context ice create --dry-run=server -f <this file>
 apiVersion: batch/v1
@@ -50,7 +49,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: run
-          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:4425cfb5788205459b221db409617346454215ab80e0416434f95266f6666a3f
           imagePullPolicy: IfNotPresent
           command: ["bash", "-c"]
           args:
@@ -178,8 +177,8 @@ spec:
               [ -z "$FAILED" ]
           env:
             # The image again, and the commit baked into it, for the preflight.
-            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:REPLACE_WITH_SEALED_IMAGE_DIGEST"}
-            - {name: SOURCE_GIT_SHA, value: REPLACE_WITH_MERGED_SHA}
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:4425cfb5788205459b221db409617346454215ab80e0416434f95266f6666a3f"}
+            - {name: SOURCE_GIT_SHA, value: 2a289bcc7e384fa6aae1e173c258ffcaf1ad3e39}
             # Amendment 2's manifest, approved by Tobias 2026-12-05: it pins the
             # six checkpoints' sha256.
             - {name: MANIFEST, value: /cephfs/nfi/im023_amendment2_2026-12-05/freeze/manifest.json}
