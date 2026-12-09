@@ -2,9 +2,12 @@
   "id": "0190",
   "subject": "Port the TESSERA v2 R5 pilot preparation onto current main",
   "description": "R5 = R4 + LUCAS crop type, TESSERA v2 only, after the NFI freeze (Tobias 2026-10-19, success criterion fixed in advance). Codex prepared the protocol, producer, student runner, evaluator and tests in PR #122 (task 0123, 759eed9, 2026-10-29); it was never integrated and is six weeks behind main. Tobias 2026-12-09: pick R5 up now; Codex is out, do not wait for it. Port #122 onto current main (resolve overlaps with #182/#186 in unified_dataset.py, runtime_smoke.py and the image workflow), keep its design and fixed criterion, review, and PR. Not in scope: any GPU run or cluster job (the one-cell measurement and the two-arm budget are Tobias's decisions).",
-  "status": "pending",
+  "status": "claimed",
   "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
   "branch": "agent/te/claude/r5-tessera-pilot",
   "created_at": "2026-12-09T16:37:37Z",
-  "updated_at": "2026-12-09T16:37:37Z"
+  "updated_at": "2026-12-09T16:50:20Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-09T16:50:20Z"
 }
