@@ -1,0 +1,131 @@
+---
+# R5 TESSERA pilot (docs/experiments/r5_tessera_pilot.md; Tobias's go to
+# train, 2026-12-10), step 7 of 7: compare.
+#
+# The fixed criterion over the two evaluation records
+# (r5_tessera_pilot.py compare). Exit 0 (met) and 2 (not met) are both a
+# written decision; the log shows neither, only the report's digest, so the
+# result stays private until it is read. Any other exit fails the step.
+#
+# Before the model interpreter: the image's fail-closed runtime preflight and
+# a check that every bound file exists with the sha256 its producing step
+# printed. A REPLACE_WITH_*_SHA256 placeholder refuses the step; fill each
+# from the last log line of the step that wrote the file, never by guess:
+#   CONTROL_RECORD_SHA256  evaluate-control's "... sha256 <hex>" line (/cephfs/r5/2026-12-10/evaluate-control/record/record.json)
+#   R5_RECORD_SHA256       evaluate-r5's "... sha256 <hex>" line (/cephfs/r5/2026-12-10/evaluate-r5/record/record.json)
+#
+# Writes: /cephfs/r5/2026-12-10/compare/ only, create-only. The log line
+# "compare output ... sha256 <hex>" gives /cephfs/r5/2026-12-10/compare/comparison.json's sha256.
+#
+# Pinned 2026-12-10 (task 0191): the image build-pipeline-images published and
+# signed for 4506731 (#188's merge, run 48585328690), and that commit.
+# Not applied by the author:
+#   kubectl --context ice create --dry-run=server -f <this file>
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: r5-compare
+  namespace: mmm-nlp-group
+  labels: {app: r5-tessera-pilot, task: "0191", purpose: r5-pilot}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels: {app: r5-tessera-pilot, task: "0191", purpose: r5-pilot}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 1800
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [kube-ice-worker-1-610622a7, kube-ice-worker-2-a90491cb, kube-ice-worker-3-fd8e9aa4]
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: run
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:9fc8d622edbbb7bf90cce270a83639ef640ae51a3f9083a2b0ac8ae6688c48d0
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              OUT=/cephfs/r5/2026-12-10/compare
+              echo "=== R5 compare — $(date -u) ==="
+              /usr/local/bin/python /opt/imintengine/scripts/crop_distill_provenance.py verify-runtime \
+                --source-git-sha "$SOURCE_GIT_SHA" --image-ref "$IMAGE_REF" \
+                --runtime-manifest /opt/provenance/runtime.json
+              /usr/local/bin/python - "$CONTROL_RECORD=$CONTROL_RECORD_SHA256" "$R5_RECORD=$R5_RECORD_SHA256" <<'INPUTS'
+              import hashlib, os, re, sys
+
+              def sha256(path):
+                  digest = hashlib.sha256()
+                  with open(path, "rb") as stream:
+                      for block in iter(lambda: stream.read(8 << 20), b""):
+                          digest.update(block)
+                  return digest.hexdigest()
+
+              problems = []
+              for pair in sys.argv[1:]:
+                  path, expected = pair.split("=", 1)
+                  if not re.fullmatch(r"[0-9a-f]{64}", expected):
+                      problems.append(f"{path}: {expected} is a placeholder; fill it from the step that wrote the file")
+                  elif not os.path.isfile(path):
+                      problems.append(f"missing: {path}")
+                  elif sha256(path) != expected:
+                      problems.append(f"{path} is not sha256 {expected}")
+              if problems:
+                  sys.exit("refusing the step:\n" + "\n".join(problems))
+              print(f"inputs: {len(sys.argv) - 1} bound files verified")
+              INPUTS
+              chmod 0755 "$OUT"
+              set +e
+              /opt/venvs/model/bin/python -u /opt/imintengine/scripts/r5_tessera_pilot.py compare \
+                --control "$CONTROL_RECORD" --r5 "$R5_RECORD" --out "$OUT/comparison.json" > /scratch/compare.log 2>&1
+              STATUS=$?
+              set -e
+              if [ "$STATUS" -ne 0 ] && [ "$STATUS" -ne 2 ]; then
+                grep -E '^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception)' /scratch/compare.log | tail -n 5 || true
+                exit "$STATUS"
+              fi
+              echo "compare output $OUT/comparison.json sha256 $(sha256sum "$OUT/comparison.json" | cut -d' ' -f1)"
+              echo "=== done — $(date -u) ==="
+          env:
+            # The image again, and the commit baked into it, for the preflight;
+            # then each bound file and the sha256 its producing step printed.
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:9fc8d622edbbb7bf90cce270a83639ef640ae51a3f9083a2b0ac8ae6688c48d0"}
+            - {name: SOURCE_GIT_SHA, value: 45067318e7331ab86aac5514a542f17f05e655f7}
+            - {name: CONTROL_RECORD, value: /cephfs/r5/2026-12-10/evaluate-control/record/record.json}
+            - {name: CONTROL_RECORD_SHA256, value: REPLACE_WITH_CONTROL_RECORD_SHA256}
+            - {name: R5_RECORD, value: /cephfs/r5/2026-12-10/evaluate-r5/record/record.json}
+            - {name: R5_RECORD_SHA256, value: REPLACE_WITH_R5_RECORD_SHA256}
+            - {name: HOME, value: /scratch}
+            - {name: TMPDIR, value: /scratch}
+            - {name: XDG_CACHE_HOME, value: /scratch/.cache}
+            - {name: MPLCONFIGDIR, value: /scratch/.mpl}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: CUDA_VISIBLE_DEVICES, value: ""}
+          resources:
+            requests: {cpu: "1", memory: 4Gi, ephemeral-storage: 2Gi}
+            limits: {cpu: "1", memory: 4Gi, ephemeral-storage: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            # Everything read-only except this step's new directory.
+            - {name: data, mountPath: /cephfs, readOnly: true}
+            - {name: data, mountPath: /cephfs/r5/2026-12-10/compare, subPath: r5/2026-12-10/compare}
+            - {name: scratch, mountPath: /scratch}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: imint-data}
+        - name: scratch
+          emptyDir: {sizeLimit: 2Gi}
