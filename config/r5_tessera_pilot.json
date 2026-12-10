@@ -1,0 +1,251 @@
+{
+  "schema": "r5-tessera-pilot/1",
+  "scope": "preparation-only",
+  "model": "tessera_v1",
+  "embedding_source": "geotessera-0.10.2",
+  "tile_size": 512,
+  "image_size": 504,
+  "num_classes": 28,
+  "crop_classes": [
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+  ],
+  "metric_version": "miou-ignore-target-v2",
+  "seed": 42,
+  "head": {
+    "teacher": "the IM-023 TESSERA control checkpoint, the same bound artifact as comparison.baseline_checkpoint",
+    "features": "128 gated pre-classifier channels",
+    "scaler": "StandardScaler fitted on clean training partition only",
+    "hidden_layer_sizes": [
+      128
+    ],
+    "max_iter": 500,
+    "early_stopping": false,
+    "random_state": 42,
+    "teacher_decision": "Tobias 2026-12-10: the control, not R4. R4 trained on the retired v1 embeddings; the canonical tessera key became v2 on 2026-10-07 (36.6 % of values differ). The control trained on v2 (2026-11-06), so teacher, student and baseline share inputs."
+  },
+  "treatment": {
+    "base_labels": "the control's labels: R4's forest-distilled sidecars (/cephfs/distill/tessera_r2), unchanged",
+    "replace_where": "label in 11..21, within the centre crop, on training tiles of a LUCAS survey year",
+    "preserve": "all other label pixels, every other sidecar key, fraction targets",
+    "validation_labels": "the control's labels for both arms (byte-identical copies in R5's label directory)"
+  },
+  "comparison": {
+    "decision": "Tobias 2026-12-09: the baseline is the IM-023 TESSERA control; the fixed criterion's R4 is read as that control",
+    "baseline_arm": "im023_control",
+    "treatment_arm": "r5",
+    "baseline_checkpoint": {
+      "path": "/cephfs/checkpoints/im023/tessera_control/best_model.pt",
+      "training_log": "/cephfs/checkpoints/im023/tessera_control/training_log.json",
+      "producer": "k8s/im023/train-tessera-control-job.yaml",
+      "sha256": "d2f3e390ceddc53ff7ca49b114740c1a058b6145bdc6ed8a34c768bc465508e8",
+      "role": "comparison baseline and crop-head teacher; evaluated, not retrained",
+      "training_log_sha256": "5548efd8cc8c1c1e3910f97ef83e58ed0e457d0f240607f811861854d9ad9c2e"
+    },
+    "shared": "evaluator code and runtime/image, protected crop points and their order, truth, vocabulary, LULC validation tiles, labels and masks",
+    "caveats": [
+      "The control, like R4, trained on all tiles, including those holding protected crop points: their imagery and map labels (LPIS crop classes among them), never their LUCAS labels. R5's student trains on the filtered cohort.",
+      "R5's student trains on fewer tiles than the control: every tile holding a protected crop point is removed.",
+      "R5 changes crop labels on 2018 and 2022 training tiles only; the comparison with the control measures that."
+    ],
+    "evaluation_device": "cuda"
+  },
+  "student": {
+    "arm": "r5",
+    "recipe": "scripts/im023_retrain.py --variant control: R4's flags, 28 classes, the corrected FractionLoss",
+    "recipe_job": "k8s/im023/train-tessera-control-job.yaml",
+    "entrypoint": "scripts/train_unified.py",
+    "epochs": 30,
+    "differs_from_control_only_in": [
+      "--label-dir",
+      "--checkpoint-dir"
+    ],
+    "labels": "the control's labels with only the in-crop crop pixels of training tiles replaced",
+    "cohort": "the control's: the data root's split files, gated by the label directory; R5's holds no sidecar for a tile with a protected crop point, so the loader drops it from training",
+    "class_weights": "<data_dir>/class_stats.json as the control read it, bound by sha256 in the bundle",
+    "recipe_check": "after training, the resolved TrainingConfig equals the control's training_log.json config except checkpoint_dir (and epochs for the probe)",
+    "runner": "scripts/run_r5_tessera.py",
+    "aux_channel_names": [
+      "height",
+      "volume",
+      "basal_area",
+      "diameter",
+      "dem",
+      "vpp_sosd",
+      "vpp_eosd",
+      "vpp_length",
+      "vpp_maxv",
+      "vpp_minv",
+      "markfukt"
+    ],
+    "hardware": {
+      "source": "k8s/im023/train-tessera-control-job.yaml",
+      "accelerator": "nvidia-h100",
+      "gpus": 1,
+      "cpu": "16",
+      "memory": "80Gi",
+      "shm": "32Gi",
+      "excluded_nodes": [
+        "p02r08srv02"
+      ],
+      "pod_deadline_seconds": 43200
+    },
+    "not_reproduced": [
+      "training environment: the control ran python:3.11-slim with torch 2.5.1+cu121 and unpinned timm/numpy/scipy/scikit-learn at source 59bd048; R5 runs in the sealed crop-distill image",
+      "training membership: the control did not log its tiles (log_training_exposure false); the cohort must be re-resolved with its loader and checked against its logged counts"
+    ],
+    "device": "cuda",
+    "roots": "the control's: data_dir, label_dir and frac_dir as scripts/im023_retrain.py PATHS, label_dir with _GATE_OK"
+  },
+  "success": {
+    "crop_accuracy_delta_strictly_above": 0.0,
+    "max_lulc_miou_drop": 0.005
+  },
+  "execution_requirements": [
+    "reviewed preparation PR",
+    "verified NFI freeze and new private v2 input bundle",
+    "reviewed image digest and source commit",
+    "one-cell runtime probe approved by the user",
+    "concrete GPU cost proposal approved before student training",
+    "matched evaluator records binding keys, truth, masks, inputs, vocabulary and runtime"
+  ],
+  "queue_integration": "none",
+  "refusals": "a refusal means stop, never filter: no guard drops a tile or a point to let the inputs pass",
+  "holdout_protection": "refuse if any protected crop point lies inside a training-tile footprint, whatever its name or year; Tobias decides what happens if it fires",
+  "train_val_footprint_overlap": "reported as a count, not refused: the control's split has the same",
+  "training_tile_checks": {
+    "frame_2016": {
+      "policy": "report",
+      "decision": "Tobias 2026-12-10: report-only. Tiles without the 2016 frame are counted and listed in the bundle and the training manifest, and stay in training as in the control's. An explicit exception to the repo rule that training tiles carry frame_2016: R5 reproduces the control's cohort."
+    }
+  },
+  "control_source": {
+    "git_sha": "59bd048e71fd4fa1653ee7f477f21e33084a093c",
+    "derivation": "every repo file in sys.modules after importing scripts/train_unified.py, scripts/im023_retrain.py and imint.training.trainer, plus every file under the directories",
+    "directories": [
+      "imint/training",
+      "imint/fm",
+      "imint/schema"
+    ],
+    "files": {
+      "imint/__init__.py": "c1476ce2a3bfced6671f08072f4e8b98999d31d59a84d7d61af44729a13ced4d",
+      "imint/analyzers/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "imint/analyzers/base.py": "1d25d74e53b47536c1e951a84132ed00c2fc292fc8cede0afbd64fd424a45230",
+      "imint/analyzers/nmd.py": "78e255afe1c8a6b960a00ba574878bc5cb5d8c176ae04bf25c3d8c2eda534ffe",
+      "imint/config/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "imint/config/env.py": "7310efe9f536c1615ace658bf049b4b50b4113ae709070323faa8e7e6945b25c",
+      "imint/fetch.py": "bd254aa6fa981fd72f6bd5eb2ff93b21910bb846bde3d49e75ec4657172e8822",
+      "imint/fm/__init__.py": "d4e92a96cdda176ef2fde82e766ebc74e0d9e973e8145b8ef6dd0659c4e41f89",
+      "imint/fm/ai2_vessels_s1/LICENSE.md": "50f4e6f0eaf2c128edb588e29561d8f63d6bc7ad299f6f4665bbf04924283f79",
+      "imint/fm/clay.py": "e79d77845df1e9e4608459690281cabcb7531dbfb71f340ec22974b9bfd798b0",
+      "imint/fm/clay_seg.py": "47f9f8137067da1f0e427d52295c575042aa9c3fd6db5e4e421959b12f411bb1",
+      "imint/fm/coastseg/model_config.json": "35c2b97fbe93d4958ebc35515930ed1a994a003ec1ee553834934d6810bebdbf",
+      "imint/fm/cot_models/cot_mlp5_ensemble_0.pt": "3b62202774e996b7e27cb464a82b0e6e6ef88d5572a0d84c89e3d1ce40d18342",
+      "imint/fm/cot_models/cot_mlp5_ensemble_1.pt": "5642b42c27305c6802053cdeb60a4c55423b7467fa527b43ea85cab93af47c41",
+      "imint/fm/cot_models/cot_mlp5_ensemble_2.pt": "8f31278bdc3e8a5491ee26174fc3a054c030f68e7c4bfb2c80bf377fa28631ab",
+      "imint/fm/cot_models_l1c/cot_mlp5_12band_ensemble.npz": "88f4ab05f5ccc614e8827269e1f1f67397dbb49f35a09debb1c8ef8bc063e4af",
+      "imint/fm/croma_seg.py": "54c846e4cc3bcc338f0597d086e61bc983bb8d27414f6cccf8dcaa80c2730b10",
+      "imint/fm/forward_router.py": "e2991a2a635be20e5ca1199d0007ed86aa79f19bc0f663346dfc54c4731e1557",
+      "imint/fm/loaders/__init__.py": "c529b90ca82c5d8da6db1e9f49f3444f5409d24281df16573fc341607cf8c2ec",
+      "imint/fm/loaders/clay.py": "ecaa1905fb245b0173f04f2095a680c60366faa78de308ea6b314bfcd048b464",
+      "imint/fm/loaders/croma.py": "4515496af15f396c07714136675674d110ec81c66244300df649b4e82c242275",
+      "imint/fm/loaders/prithvi.py": "f06656feb9e960e9fb7e96160dd3b1af2df33d7a0114e1dd4af559f6ab4f7685",
+      "imint/fm/loaders/terramind.py": "6d736f1ec4aca3e1b4d35d95a3e8cf29873ddc6a5a7644343b526afc2fb70861",
+      "imint/fm/loaders/tessera.py": "36267e8964f09b816c07019409967d9cb4c00a47c8dbd0c5a4e4950a77686177",
+      "imint/fm/loaders/thor.py": "2b5be175e1a323bd1109865e876560b3436cc5e273f5d8e9a66076267e7e7a64",
+      "imint/fm/normalize.py": "1604471ccbd58d7e217d1b3591396904383aee910a518619409caaa83f8611f3",
+      "imint/fm/pib_grazing/2025-07-06_10-40-23/2/train_stats/model_weights.pth": "6618ff12b6ee94b26808da32b2b6cf5a26a28a5e228a3d3578c66a33d2e9b532",
+      "imint/fm/pib_grazing/2025-07-06_10-40-23/classes.py": "789dcdf393d79ddb1b6e2cd85af9d9d584c5f3ac5bfa5ae436c5c2a8ff1ca5e6",
+      "imint/fm/pixel_head.py": "a3a647963e577d8bbffd8b725a73e9ec05a68c4480ee19df4adaf5e67cc5930d",
+      "imint/fm/prithvi_mae/__init__.py": "64f761cb46f18f3f20eb74cbc16876e68bbc696f24d62f28fbdc09e5c0e154e7",
+      "imint/fm/prithvi_mae/config.json": "44297f9983b6a98aa2d774c84f1129fb80f818a8a7135cc8c9ae29afae7290a6",
+      "imint/fm/prithvi_mae/config_600m.json": "d5cfaa11101abf44006cc49679aa08ab2c5062bafb78cee1669707669940e706",
+      "imint/fm/prithvi_mae/prithvi_mae.py": "d79ea8ff12fb62f842edc0ba34cc6a80531760930f090d90f66d8bd64c4e98ed",
+      "imint/fm/registry.py": "856b49c0129f3de00208814fca92144d4d23b58497cd6de5747cc40e9e86ec3c",
+      "imint/fm/terramind.py": "e53617e919b470716ea10af5b93fc12978324ccb9463821a8ad941ae64b78550",
+      "imint/fm/terramind_seg.py": "caf1cfcc136e2048947a5e16c8dedae6d3efd2eeb9340970551495fbf5f43cd7",
+      "imint/fm/terratorch_loader.py": "8ac1e208592ac61635fd221cac214339d7563efa0b6832c9ec8c47b07f564651",
+      "imint/fm/tessera_seg.py": "076ada62d0603bd1fc3fd6d1f5afb64cd95bce7173c397854b4f63ce91e1f589",
+      "imint/fm/upernet.py": "631f61ba9749a32e8200f0658c3fa15ab610a065dd362696b7d8c807f35725aa",
+      "imint/job.py": "cc84c803bf531ff34f3d2a7e8d81b219797cec53b2921eeeb869224bcc4ab4d7",
+      "imint/metrics.py": "800e1653501abfd29db4143e945569571c94ca0445ac00fb67d91b813e2b63e5",
+      "imint/schema/AGENTS.md": "ee2de30c79d140a9427517d7a5991d1c7148f8796a05bc455e9014b4c10a5fd7",
+      "imint/schema/__init__.py": "446cc3113473713559a1d3ac2db39d45afdcac4840688c0f991f74ee1f9242c1",
+      "imint/schema/class_schema.py": "28b7166a26b05931a37023b3a003f0f51062ce2a03abedbb433b0bd266fc40cb",
+      "imint/schema/crop_schema.py": "2cb664bd73dac1d98167006f26052e25d2fdf07ba4fa69232cb18bf1eacf1214",
+      "imint/schema/nmd2023.py": "8386c29323d3c7df4b6a065934c3f6fc744d8e5c2ae2c5e9b8f72bc9ef6ba8c1",
+      "imint/schema/unified_schema.py": "6707015a979e9fcbacc48131a9ae497ad512202c065e5c11b0403c9ea691501e",
+      "imint/tile_grid.py": "f9b6ed9c941b1390b643d8274f92fd83aba78526afd279ebce189b74341e56b7",
+      "imint/training/AGENTS.md": "62814c395088fedb9a1225553b0f70f85318cc840d1af4722b42e8afc39bc0ab",
+      "imint/training/__init__.py": "fc42868bd2109347dccea7bb8c22cd41224f6f6d119cf7a99a7ec246f5681905",
+      "imint/training/aux_alignment_qc.py": "10343ed09d542e3c25cf96d9677b3b04ddeb41febd04a68a4661d298d3dc1d99",
+      "imint/training/cdse_s1.py": "5b9e641eaceba9d625f4004b76b8aa0b5a367665fe1eac50ebaffd52c9ab9d2b",
+      "imint/training/cdse_s1_stac.py": "3af43709b41af4a462e3aefb6b10ab55a729448f7799bcec6c847b3a67f6fd60",
+      "imint/training/config.py": "d304f2861acae9ec86bf9b0d2c4553db9f2a473878fc00a283f21099f05b92b5",
+      "imint/training/copernicus_dem.py": "3d79824f98bcd45dfb63aa9930473f0fbc2fae20bb2bedec7970a121a8fdf65f",
+      "imint/training/dashboard.py": "bd57a96c4cd7518c0db90e3fa1ec4b808f9780797d0ec0e105455c7ac7c63a0e",
+      "imint/training/dataset.py": "8cdcd85373e1af8656232635a3deb292943e8c5ecffb5d8d4d07bcb6de8ccb16",
+      "imint/training/era5_aux.py": "5fd3a472d3ee641d62fabf47faf6761deba250beda73662fdde063629971621d",
+      "imint/training/errors.py": "fe974003a908e107ffc41051332c21261bc7fa8e5e1d3c3ef7caf629411b983c",
+      "imint/training/evaluate.py": "b1debcfd554791218353e29fc81282e78494259c61b50f37b5aaf2118acedd55",
+      "imint/training/fetch_spectral.py": "dc6ec62a7459e4724ca6efc9e7ceecc51b097b1701f3bbe348037efc18db8011",
+      "imint/training/frame_coverage_qc.py": "0362083a752ac9a53978d555be0d472d8391902a4242e62b6f88ec53c09ab237",
+      "imint/training/losses.py": "e4f9b866bd2e96bedfd501af89c34fa787571e8a2400f52416c7d92acd15328c",
+      "imint/training/nfi_colocate.py": "3591294d06cf3734c82923c5099fc58a8dbb677e8b8eed28428815b7bcfe39d4",
+      "imint/training/nmd_grid.py": "ac13fcbc772ad2fc618a3a30f2186d8c8dda5c634d50b3e8bccb0a78166c718c",
+      "imint/training/nvv_objektdata.py": "86738939e02e8d3fce4c3752af57f20dfba0d8866e82aa17004527401cd25ed5",
+      "imint/training/nvv_smi.py": "43fa768324a3e364810a1d7a5bbdf6af522a0f0c7572dfffece7e170ebf464bc",
+      "imint/training/pc_s1_rtc.py": "45c06d0c67ab8bf5c7a0cf8d3735ba2ec09224b104c94b46c6f6fcc7341ad841",
+      "imint/training/pixel_dataset.py": "ed76469fbc2d9ce98488c31842f50ff48ec27bb3a1f6062b3ed90193e0564224",
+      "imint/training/pixel_sampler.py": "2a8cf3867ee7dda1f5093b7295862814f7a969cb0ca30ee1a707d8ae41f33e95",
+      "imint/training/prepare_data.py": "087997f7f8b2bd0e00ba8ee0bd13109562f45f3eef3a38d24e18e8746df0fb16",
+      "imint/training/s1_enrichment.py": "3789e9c554b8668767e360f92035a3d3463e98a8179a400c6ef47c199de9c31e",
+      "imint/training/sampler.py": "1e7e38be2d5e478a68a35e6d96ab6d72872bd9eedf67f463296c6b4a98bb119f",
+      "imint/training/scb_tatort.py": "818e30c66bf32763fa498b3c310c69c48cdf5066d3e79fa33442310a2ccef858",
+      "imint/training/sen2cor_l2a.py": "d3e278780516eed907f24b75ab5525980dae89d8c522b264a988ba0257bf2f06",
+      "imint/training/skg_grunddata.py": "e0a03c5e15e6224262d70a094234ee9110b3634a38f9513bf0de7a4ac7eee1f1",
+      "imint/training/skg_open.py": "c5ab58553a5cb0d36a4ae087a1584b2a2ac8fdb1ab4f774f4a7bc5befcca5fa7",
+      "imint/training/skg_sumpskog.py": "2caf4bf0099dbf2aa4edc3f2c2f75e3141dd86124d1bf71023a6de82224aca83",
+      "imint/training/slu_markfukt.py": "f564754b867b679c24865e72be081ae571432692730cbe4e4ab7c34dce4eb96c",
+      "imint/training/slu_nfi.py": "d57646fb60a0caaf2e3d696bc47ef7dca7caacb96be854fd659ecd34f9828fab",
+      "imint/training/spatial_parquet.py": "bb34243497f00d3e7239aecb7220a5ac71802902c0ba5a595011776317b0f368",
+      "imint/training/tile_assemble.py": "7dc4fb1dbe9045184d695a9bf8265ce0e9df4ff2bd137b6487900f574ca3370f",
+      "imint/training/tile_bbox.py": "0399fc2b0c17b4192071bab5a8417c33691892a0c3ea911ffba72a07a529d1be",
+      "imint/training/tile_config.py": "dd4f18026fd541e51a53eb85179110ec017c117c0b326caf754bdb11d05ec3c8",
+      "imint/training/tile_fetch.py": "7189dfcd14e182b6d49ab7fd27d3944cf005af8012a8e3b0d5d2a276ecda53b8",
+      "imint/training/tile_time.py": "73a3a312ef16bfe2125d46435ad5519843b0ba8a75ef8a96daefbae82870989b",
+      "imint/training/trainer.py": "3deca037fa241c0b89e1ab5fa6002e2601e0177cf95afefea57b34b6bce11728",
+      "imint/training/unified_dataset.py": "00ab1ad35c7f525dd8a657d2647cace7588ff953ae845d6f9bfeced5505d34a3",
+      "imint/training/vpp_windows.py": "5dfedab319dc149819c4314ebc8738285b8f7bfdec3cb83efbd0657d5254fc87",
+      "imint/utils.py": "d515a15442852833a99c7e0988572248dbea7717c51cdb35aeb7839600ceacc8",
+      "scripts/im023_retrain.py": "b20780b3c51b9f888e841ad54d79f655cc9ff8dc9ad17293eb90b8dac03bcc28",
+      "scripts/relabel_barrblandskog.py": "f8048ab72a142a878f3fb78034ecef22d98d6a4d435a7acca83927f0918766c2",
+      "scripts/train_unified.py": "4a5084f0d6136f04490fc635bd79ae4f0f67b3f4624a8265359c6845b4f505f4"
+    }
+  },
+  "control_cohort": {
+    "train_tiles": [
+      7049,
+      7055
+    ],
+    "derivation": "The control's pinned training log records epoch 1's lr = 6.659108087679517e-05 for parameter group 0 (the decoder, at cfg.lr = 1e-4). The trainer ramps it linearly over warmup_steps = int(epochs * ceil(N / batch_size) * warmup_fraction) = int(30 * ceil(N / 8) * 0.05), one step per batch; its loader uses drop_last=True over a sampler with one sample per tile, so epoch 1 has floor(N / 8) batches. lr = 1e-4 * floor(N/8) / warmup_steps holds exactly for 881 / 1323, N in 7049..7055.",
+    "val_tiles": "not recoverable: the validation count leaves no trace in the training log"
+  },
+  "lucas_years": {
+    "years": [
+      2018,
+      2022
+    ],
+    "decision": "Tobias 2026-12-10: LUCAS crop truth is valid only in its survey years. R5 replaces crop pixels only on training tiles of 2018 and 2022; every other training tile keeps the control's labels byte-identical, their crop classes from that year's LPIS. prepare derives the years from the truth and refuses if they differ."
+  },
+  "head_truth_years": "refuse: every LUCAS truth row R5 uses lies on a tile of its own year — the clean head rows on training tiles, which must also be LUCAS years, and the protected rows on evaluation tiles (no year fallback for crops)"
+}

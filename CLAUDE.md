@@ -113,6 +113,10 @@ Modellen har två output-huvuden från samma backbone:
   Det ska byggas innan frysningen. Frysningen själv kräver aldrig ramen.
   Regeln ovan gäller oförändrad för träningstiles.
 
+  **Undantag: R5-piloten** (Tobias 2026-12-10): R5 tränar på IM-023-kontrollens
+  kohort, så tiles utan `frame_2016` räknas och listas i stället för att
+  vägras; se `docs/experiments/r5_tessera_pilot.md`.
+
 ## Datapipeline — 2 steg
 
 ### Steg 1: Fetch spektral (CDSE, CPU-pod, ~5h)

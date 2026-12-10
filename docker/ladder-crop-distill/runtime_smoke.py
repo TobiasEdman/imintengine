@@ -193,6 +193,8 @@ def smoke_model() -> None:
         "scripts/crop_distill_provenance.py",
         "scripts/extract_plot_features.py",
         "scripts/run_crop_distill_job.py",
+        "scripts/r5_tessera_pilot.py",
+        "scripts/run_r5_tessera.py",
     ):
         path = source_root / relative
         compile(path.read_text(encoding="utf-8"), relative, "exec")
@@ -208,6 +210,22 @@ def smoke_model() -> None:
         "scripts/score_lucas_heldout.py",
     ):
         _load_script(source_root / relative)
+
+    # Import the actual R5 entrypoints in the pinned model environment.
+    # Their source and config travel in SOURCE_ARCHIVE_SELECTION and runtime.json.
+    from scripts import r5_tessera_pilot, run_r5_tessera
+    import json
+    declaration = json.loads((source_root / "config/r5_tessera_pilot.json").read_text())
+    assert declaration["embedding_source"] == r5_tessera_pilot.TESSERA_SOURCE
+    assert (declaration["comparison"]["baseline_checkpoint"]["sha256"]
+            == r5_tessera_pilot.CONTROL_CHECKPOINT_SHA256)
+    assert run_r5_tessera.CONTROL_VARIANT == "control"
+    # R5 trains through the control's entrypoint in this environment: load it
+    # and the trainer so a missing training dependency fails the build. The
+    # source pin is checked where R5 runs (train_arm, produce), not here: this
+    # image is shared and must not be frozen to the control's training code.
+    _load_script(source_root / "scripts/train_unified.py")
+    import imint.training.trainer  # noqa: F401
 
     smoke_nmd_sampler()
     smoke_checkpoint_metadata()
