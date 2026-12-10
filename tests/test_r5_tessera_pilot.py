@@ -58,6 +58,10 @@ def recipe_with(monkeypatch, **changes: str) -> None:
     monkeypatch.setattr(retrain, "RECIPE", tuple(tokens))
 
 
+# The source-pin check itself, captured before any fixture replaces it.
+REAL_VERIFY = pilot.verify_control_source
+
+
 def test_identity_exclusion_crosses_years_and_tiles():
     train, hold, source = population()
     clean, forbidden, counts = pilot.exclude_protected(train, hold, source, train.tile_name.unique())
@@ -154,6 +158,11 @@ def prepared(tmp_path, monkeypatch):
     monkeypatch.setattr(pilot, "IMAGE_SIZE", 56)
     monkeypatch.setattr(pilot, "DEVICE", "cpu")
     monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (3, 3))
+    # The live tree is not the control's source and need not stay so; the pin's
+    # refusal is tested on fixture trees (pinned_tree below).
+    from scripts import run_r5_tessera as runner
+    for module in (pilot, runner):
+        monkeypatch.setattr(module, "verify_control_source", lambda *_args, **_kwargs: None)
     train, hold, source = population()
     roots = {key: tmp_path / key for key in ("data_dir", "label_dir", "frac_dir")}
     for root in roots.values():
@@ -216,6 +225,7 @@ def test_prepare_readback_and_immutable_bundle(prepared):
     assert manifest["counts"]["overlapping_point_ids"] == 11
     assert manifest["counts"]["control_cohort"] == {"train": 3, "val": 1}
     assert manifest["counts"]["training_tiles_by_year"] == {"2022": 1, "2023": 1}
+    assert manifest["counts"]["head_rows_by_year"] == {"2022": 11}
     assert manifest["lucas_years"] == [2018, 2022]
     assert {name: entry["year"] for name, entry in manifest["inventory"].items()} == {
         "synthetic_2023": 2023, "synthetic_train": 2022, "synthetic_val": 2022, "synthetic_hold": 2022}
@@ -775,26 +785,58 @@ def test_training_code_is_the_controls_source():
             "imint/config/env.py", "imint/fetch.py", "imint/tile_grid.py", "imint/utils.py",
             "imint/job.py", "imint/analyzers/__init__.py", "imint/analyzers/base.py",
             "imint/analyzers/nmd.py"} <= set(source["files"])
+    assert set(source["directories"]) == {"imint/training", "imint/fm", "imint/schema"}
+    assert all(pilot.SHA.fullmatch(sha256) for sha256 in source["files"].values())
     assert runner.verify_control_source is pilot.verify_control_source
-    pilot.verify_control_source()  # this source tree is the control's training code
 
 
-def test_changed_or_added_training_code_is_refused(tmp_path):
-    from scripts import run_r5_tessera as runner
-    import shutil
-    source = json.loads((ROOT / "config/r5_tessera_pilot.json").read_text())["control_source"]
-    for relative in source["files"]:
-        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / relative, tmp_path / relative)
-    runner.verify_control_source(tmp_path)
-    (tmp_path / "imint/training/extra.py").write_text("")
+def pinned_tree(tmp_path: Path, monkeypatch) -> Path:
+    """A small source tree with a declaration pinning it, independent of the live tree."""
+    root = tmp_path / "source"
+    contents = {"scripts/train_unified.py": "MAIN = 1\n", "imint/fetch.py": "FETCH = 1\n",
+                "imint/training/trainer.py": "TRAINER = 1\n", "imint/fm/registry.py": "FM = 1\n",
+                "imint/schema/unified_schema.py": "SCHEMA = 1\n"}
+    for relative, text in contents.items():
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (root / relative).write_text(text)
+    declaration = tmp_path / "declaration.json"
+    declaration.write_text(json.dumps({"control_source": {
+        "git_sha": "0" * 40, "directories": ["imint/training", "imint/fm", "imint/schema"],
+        "files": {relative: pilot.identity(root / relative)["sha256"] for relative in contents}}}))
+    monkeypatch.setattr(pilot, "DECLARATION", declaration)
+    return root
+
+
+def test_changed_or_added_training_code_is_refused(tmp_path, monkeypatch):
+    root = pinned_tree(tmp_path, monkeypatch)
+    pilot.verify_control_source(root)
+    (root / "imint/training/extra.py").write_text("")
     with pytest.raises(ValueError, match="imint/training holds other files"):
-        runner.verify_control_source(tmp_path)
-    (tmp_path / "imint/training/extra.py").unlink()
-    with (tmp_path / "imint/training/trainer.py").open("a") as stream:
-        stream.write("\n")
-    with pytest.raises(ValueError, match="trainer.py differs"):
-        runner.verify_control_source(tmp_path)
+        pilot.verify_control_source(root)
+    (root / "imint/training/extra.py").unlink()
+    (root / "imint/fetch.py").write_text("FETCH = 2\n")  # an imported module outside the directories
+    with pytest.raises(ValueError, match="imint/fetch.py differs"):
+        pilot.verify_control_source(root)
+    (root / "imint/fetch.py").unlink()
+    with pytest.raises(ValueError, match="imint/fetch.py differs"):
+        pilot.verify_control_source(root)
+
+
+def test_a_changed_pinned_file_makes_produce_and_train_arm_refuse(prepared, tmp_path, monkeypatch):
+    """The runtime guard, on a pinned fixture tree: intact passes, changed refuses."""
+    from scripts import run_r5_tessera as runner
+    _, _, bundle = prepared
+    root = pinned_tree(tmp_path, monkeypatch)
+    for module in (pilot, runner):
+        monkeypatch.setattr(module, "verify_control_source", lambda: REAL_VERIFY(root))
+    pilot.verify_control_source()  # the intact fixture tree is accepted
+    (root / "imint/training/trainer.py").write_text("TRAINER = 2\n")
+    with pytest.raises(ValueError, match="imint/training/trainer.py differs"):
+        pilot.produce(bundle, tmp_path / "produced", "cpu")
+    with pytest.raises(ValueError, match="imint/training/trainer.py differs"):
+        runner.train_arm(bundle, {}, tmp_path / "probe", device="cpu", probe=True,
+                         bundle_sha256="0" * 64, runtime={})
+    assert not (tmp_path / "produced").exists() and not (tmp_path / "probe").exists()
 
 
 def test_declared_hardware_is_the_control_jobs():

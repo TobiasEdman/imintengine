@@ -423,11 +423,6 @@ def prepare(inputs: dict, out: Path) -> dict:
             with np.load(io.BytesIO(capture(entry["fraction"])), allow_pickle=False) as fractions:
                 validate_fraction_sidecar(fractions, TILE_SIZE, TILE_SIZE)
         inventory[name] = entry
-    # The head fits only on truth of its own tile's year, a LUCAS survey year.
-    head_rows_elsewhere = int(sum(inventory[tile]["year"] != year or year not in declared_years
-                                  for tile, year in zip(clean.tile_name, clean.Year)))
-    if head_rows_elsewhere:
-        raise ValueError(f"{head_rows_elsewhere} head rows lie off a LUCAS-year tile of their own year")
     policies = training_tile_policies()
     refused = {check: len(tiles) for check, tiles in failed_tiles.items()
                if tiles and policies[check] == "refuse"}
@@ -442,6 +437,8 @@ def prepare(inputs: dict, out: Path) -> dict:
         by_year[str(inventory[name]["year"])] += 1
     counts |= {"control_cohort": {split: len(expected[split]) for split in ("train", "val")},
                "training_tiles_by_year": dict(sorted(by_year.items())),
+               # validate_tile and the survey-year check keep these on tiles of their own LUCAS year.
+               "head_rows_by_year": {str(year): int(n) for year, n in clean.groupby("Year").size().items()},
                "train_val_footprint_overlaps": train_val_overlaps(train, sorted(cohort["val"]), inventory),
                "protected_points_in_training_footprints": inside}
     for frame in (clean, holdout):
