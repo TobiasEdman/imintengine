@@ -1,0 +1,13 @@
+{
+  "id": "0191",
+  "subject": "R5 pilot ice Jobs, pinned to the sealed image",
+  "description": "PR #188 (task 0190) landed the R5 pilot code as 4506731; build-pipeline-images publishes the sealed crop-distill image for it. Add the seven R5 Jobs for ice (k8s/r5: prepare, produce, probe, train, evaluate-control, evaluate-r5, compare) with tests, pinned to that image and commit. Tobias gave the go on 2026-12-10 to train R5 (probe and 30-epoch run on H100). Not in scope: running any Job (each create follows this PR with a server dry-run first).",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/r5-jobs",
+  "created_at": "2026-12-10T15:52:17Z",
+  "updated_at": "2026-12-10T16:27:28Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-10T16:27:28Z"
+}

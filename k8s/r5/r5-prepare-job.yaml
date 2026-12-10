@@ -1,0 +1,161 @@
+---
+# R5 TESSERA pilot (docs/experiments/r5_tessera_pilot.md; Tobias's go to
+# train, 2026-12-10), step 1 of 7: prepare. CPU only.
+#
+# Writes the control's loader membership as the cohort JSON (the data root's
+# split files ∩ tiles present ∩ R4 label sidecars, computed by
+# r5_tessera_pilot.control_cohort over scripts/im023_retrain.py's PATHS), an
+# inputs JSON binding every reviewed input by path and full sha256, then runs
+# `r5_tessera_pilot.py prepare`. prepare refuses anything it cannot bind: the
+# roots, the cohort, its 7049..7055 training-tile range, the survey years.
+#
+# Before the model interpreter: the image's fail-closed runtime preflight and
+# a check that every reviewed input exists with its sha256.
+#
+# Runtime: the sealed crop-distill image of #188's merge, model interpreter.
+#
+# Writes: /cephfs/r5/2026-12-10/prepare/ only (cohort.json, inputs.json and the
+# create-only bundle/). The log line "prepare output ... sha256 <hex>" gives
+# bundle/manifest.json's sha256: copy it into REPLACE_WITH_BUNDLE_SHA256 in
+# every later step.
+#
+# Pinned 2026-12-10 (task 0191): the image build-pipeline-images published and
+# signed for 4506731 (#188's merge, run 48585328690), and that commit.
+# Not applied by the author:
+#   kubectl --context ice create --dry-run=server -f <this file>
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: r5-prepare
+  namespace: mmm-nlp-group
+  labels: {app: r5-tessera-pilot, task: "0191", purpose: r5-pilot}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels: {app: r5-tessera-pilot, task: "0191", purpose: r5-pilot}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 86400   # 24 h cap; hashes and loads about 7,900 tiles (~1 TB) about three times
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [kube-ice-worker-1-610622a7, kube-ice-worker-2-a90491cb, kube-ice-worker-3-fd8e9aa4]
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: run
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:9fc8d622edbbb7bf90cce270a83639ef640ae51a3f9083a2b0ac8ae6688c48d0
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              OUT=/cephfs/r5/2026-12-10/prepare
+              echo "=== R5 prepare — $(date -u) ==="
+              /usr/local/bin/python /opt/imintengine/scripts/crop_distill_provenance.py verify-runtime \
+                --source-git-sha "$SOURCE_GIT_SHA" --image-ref "$IMAGE_REF" \
+                --runtime-manifest /opt/provenance/runtime.json
+              /usr/local/bin/python - "$CROP_FREEZE=$CROP_FREEZE_SHA256" "$SOURCE_INDEX=$SOURCE_INDEX_SHA256" \
+                "$NFI_FREEZE=$NFI_FREEZE_SHA256" "$BASELINE_CHECKPOINT=$BASELINE_CHECKPOINT_SHA256" \
+                "$BASELINE_TRAINING_LOG=$BASELINE_TRAINING_LOG_SHA256" <<'INPUTS'
+              import hashlib, os, re, sys
+
+              def sha256(path):
+                  digest = hashlib.sha256()
+                  with open(path, "rb") as stream:
+                      for block in iter(lambda: stream.read(8 << 20), b""):
+                          digest.update(block)
+                  return digest.hexdigest()
+
+              problems = []
+              for pair in sys.argv[1:]:
+                  path, expected = pair.split("=", 1)
+                  if not re.fullmatch(r"[0-9a-f]{64}", expected):
+                      problems.append(f"{path}: {expected} is a placeholder; fill it from the step that wrote the file")
+                  elif not os.path.isfile(path):
+                      problems.append(f"missing: {path}")
+                  elif sha256(path) != expected:
+                      problems.append(f"{path} is not sha256 {expected}")
+              if problems:
+                  sys.exit("refusing the step:\n" + "\n".join(problems))
+              print(f"inputs: {len(sys.argv) - 1} bound files verified")
+              INPUTS
+              chmod 0755 "$OUT"
+              /opt/venvs/model/bin/python - "$OUT" <<'COHORT'
+              import hashlib, json, os, sys
+              from pathlib import Path
+              sys.path[:0] = ["/opt/imintengine", "/opt/imintengine/scripts"]
+              from im023_retrain import PATHS
+              from scripts.r5_tessera_pilot import control_cohort
+
+              def create(path, payload):
+                  with open(path, "xb") as stream:
+                      stream.write(payload)
+                      stream.flush()
+                      os.fsync(stream.fileno())
+                  os.chmod(path, 0o644)
+                  return {"path": str(path), "sha256": hashlib.sha256(payload).hexdigest()}
+
+              out = Path(sys.argv[1])
+              cohort = control_cohort(Path(PATHS["data_dir"]), Path(PATHS["r2_label_dir"]))
+              inputs = {key: {"path": os.environ[key.upper()], "sha256": os.environ[key.upper() + "_SHA256"]}
+                        for key in ("crop_freeze", "source_index", "nfi_freeze",
+                                    "baseline_checkpoint", "baseline_training_log")}
+              inputs["cohort"] = create(out / "cohort.json", (json.dumps(cohort, indent=2) + "\n").encode())
+              inputs |= {"data_dir": PATHS["data_dir"], "label_dir": PATHS["r2_label_dir"],
+                         "frac_dir": PATHS["frac_dir"]}
+              create(out / "inputs.json", (json.dumps(inputs, indent=2, sort_keys=True) + "\n").encode())
+              print(f"cohort: {len(cohort['train'])} train and {len(cohort['val'])} validation tiles, "
+                    f"sha256 {inputs['cohort']['sha256']}")
+              COHORT
+              /opt/venvs/model/bin/python -u /opt/imintengine/scripts/r5_tessera_pilot.py prepare \
+                --inputs "$OUT/inputs.json" --out "$OUT/bundle"
+              echo "prepare output $OUT/bundle/manifest.json sha256 $(sha256sum "$OUT/bundle/manifest.json" | cut -d' ' -f1)"
+              echo "=== done — $(date -u) ==="
+          env:
+            # The image again, and the commit baked into it, for the preflight.
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:9fc8d622edbbb7bf90cce270a83639ef640ae51a3f9083a2b0ac8ae6688c48d0"}
+            - {name: SOURCE_GIT_SHA, value: 45067318e7331ab86aac5514a542f17f05e655f7}
+            # The reviewed inputs (docs/experiments/r5_tessera_pilot.md, private input manifest).
+            - {name: CROP_FREEZE, value: /cephfs/distill/crop_split/lucas_crop_split.MANIFEST.json}
+            - {name: CROP_FREEZE_SHA256, value: 0d4e21d01a87de203eaa04408a11210e193dabbfa12bd440cdf0659bfc6179ed}
+            - {name: SOURCE_INDEX, value: /cephfs/lucas/lucas_tile_index.parquet}
+            - {name: SOURCE_INDEX_SHA256, value: e3bb505c4de469d0436e0e91de27327f063083199c8ddc781ec6eaf7d42e9a41}
+            - {name: NFI_FREEZE, value: /cephfs/nfi/nfi_holdout_freeze_2026-10-27/manifest.json}
+            - {name: NFI_FREEZE_SHA256, value: daaa428754aa4acfd832d9cc0fe5a0acb60e86ade2b511699f1181732697ff2c}
+            - {name: BASELINE_CHECKPOINT, value: /cephfs/checkpoints/im023/tessera_control/best_model.pt}
+            - {name: BASELINE_CHECKPOINT_SHA256, value: d2f3e390ceddc53ff7ca49b114740c1a058b6145bdc6ed8a34c768bc465508e8}
+            - {name: BASELINE_TRAINING_LOG, value: /cephfs/checkpoints/im023/tessera_control/training_log.json}
+            - {name: BASELINE_TRAINING_LOG_SHA256, value: 5548efd8cc8c1c1e3910f97ef83e58ed0e457d0f240607f811861854d9ad9c2e}
+            - {name: HOME, value: /scratch}
+            - {name: TMPDIR, value: /scratch}
+            - {name: XDG_CACHE_HOME, value: /scratch/.cache}
+            - {name: MPLCONFIGDIR, value: /scratch/.mpl}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: CUDA_VISIBLE_DEVICES, value: ""}
+          resources:
+            requests: {cpu: "4", memory: 16Gi, ephemeral-storage: 4Gi}
+            limits: {cpu: "4", memory: 16Gi, ephemeral-storage: 4Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            # Everything read-only except this step's new directory.
+            - {name: data, mountPath: /cephfs, readOnly: true}
+            - {name: data, mountPath: /cephfs/r5/2026-12-10/prepare, subPath: r5/2026-12-10/prepare}
+            - {name: scratch, mountPath: /scratch}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: imint-data}
+        - name: scratch
+          emptyDir: {sizeLimit: 4Gi}
