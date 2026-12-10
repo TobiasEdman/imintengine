@@ -45,3 +45,11 @@ step printed. Every R5 script also re-verifies those bytes itself.
 
 Steps 5 and 6 may run in parallel once their inputs exist; step 5 needs only
 the bundle. The comparison's log shows no result, only the report's digest.
+
+## When a step fails
+
+Outputs are create-only and never deleted. A failed or interrupted step gets
+a fresh output directory: change the date component of that Job's writable
+subPath (for example `2026-12-10` to `2026-12-10b`) and the matching bound
+paths in every later Job, then fill their bindings from the new run's log line.
+Keep the failed directory as evidence.

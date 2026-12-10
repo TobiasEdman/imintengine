@@ -6,6 +6,9 @@
 # manifest (same arguments but --epochs and --checkpoint-dir). The 12 h pod
 # cap, 16 CPU, 80 Gi, 32 Gi /dev/shm and one H100 are the control job's
 # (k8s/im023/train-tessera-control-job.yaml); the control took about 7.3 h.
+# The control job's node exclusion (p02r08srv02, in config/r5_tessera_pilot.json)
+# is icekube's; ice's H100 NVL nodes are p02r08srv01 and srv04 only, so the
+# accelerator selector is enough here.
 #
 # Before the model interpreter: the image's fail-closed runtime preflight and
 # a check that every bound file exists with the sha256 its producing step

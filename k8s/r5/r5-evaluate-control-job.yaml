@@ -34,7 +34,7 @@ spec:
       labels: {app: r5-tessera-pilot, task: "0191", purpose: r5-pilot}
     spec:
       restartPolicy: Never
-      activeDeadlineSeconds: 14400
+      activeDeadlineSeconds: 28800   # 8 h cap; the full input re-hash alone may take up to ~3.6 h
       automountServiceAccountToken: false
       nodeSelector: {accelerator: nvidia-gtx-2080ti}
       securityContext:

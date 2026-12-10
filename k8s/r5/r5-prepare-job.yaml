@@ -37,7 +37,7 @@ spec:
       labels: {app: r5-tessera-pilot, task: "0191", purpose: r5-pilot}
     spec:
       restartPolicy: Never
-      activeDeadlineSeconds: 28800   # 8 h cap; hashes and loads about 7,900 tiles
+      activeDeadlineSeconds: 86400   # 24 h cap; hashes and loads about 7,900 tiles (~1 TB) about three times
       automountServiceAccountToken: false
       affinity:
         nodeAffinity:
