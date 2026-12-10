@@ -35,7 +35,7 @@
   },
   "treatment": {
     "base_labels": "the control's labels: R4's forest-distilled sidecars (/cephfs/distill/tessera_r2), unchanged",
-    "replace_where": "label in 11..21, within the centre crop",
+    "replace_where": "label in 11..21, within the centre crop, on training tiles of a LUCAS survey year",
     "preserve": "all other label pixels, every other sidecar key, fraction targets",
     "validation_labels": "the control's labels for both arms (byte-identical copies in R5's label directory)"
   },
@@ -54,7 +54,8 @@
     "shared": "evaluator code and runtime/image, protected crop points and their order, truth, vocabulary, LULC validation tiles, labels and masks",
     "caveats": [
       "The control, like R4, trained on all tiles, including those holding protected crop points: their imagery and map labels (LPIS crop classes among them), never their LUCAS labels. R5's student trains on the filtered cohort.",
-      "R5's student trains on fewer tiles than the control: every tile holding a protected crop point is removed."
+      "R5's student trains on fewer tiles than the control: every tile holding a protected crop point is removed.",
+      "R5 changes crop labels on 2018 and 2022 training tiles only; the comparison with the control measures that."
     ],
     "evaluation_device": "cuda"
   },
@@ -125,10 +126,6 @@
     "frame_2016": {
       "policy": "report",
       "decision": "Tobias 2026-12-10: report-only. Tiles without the 2016 frame are counted and listed in the bundle and the training manifest, and stay in training as in the control's. An explicit exception to the repo rule that training tiles carry frame_2016: R5 reproduces the control's cohort."
-    },
-    "crop_year": {
-      "policy": "refuse",
-      "reason": "not a property of the control's cohort: the control reads no LUCAS. It guards the truth R5 uses, which must match the tile year (no year fallback for crops): the clean head-training rows on R5's training tiles; on evaluation tiles the protected rows always refuse."
     }
   },
   "control_source": {
@@ -242,5 +239,13 @@
     ],
     "derivation": "The control's pinned training log records epoch 1's lr = 6.659108087679517e-05 for parameter group 0 (the decoder, at cfg.lr = 1e-4). The trainer ramps it linearly over warmup_steps = int(epochs * ceil(N / batch_size) * warmup_fraction) = int(30 * ceil(N / 8) * 0.05), one step per batch; its loader uses drop_last=True over a sampler with one sample per tile, so epoch 1 has floor(N / 8) batches. lr = 1e-4 * floor(N/8) / warmup_steps holds exactly for 881 / 1323, N in 7049..7055.",
     "val_tiles": "not recoverable: the validation count leaves no trace in the training log"
-  }
+  },
+  "lucas_years": {
+    "years": [
+      2018,
+      2022
+    ],
+    "decision": "Tobias 2026-12-10: LUCAS crop truth is valid only in its survey years. R5 replaces crop pixels only on training tiles of 2018 and 2022; every other training tile keeps the control's labels byte-identical, their crop classes from that year's LPIS. prepare derives the years from the truth and refuses if they differ."
+  },
+  "head_truth_years": "refuse: every LUCAS truth row R5 uses lies on a tile of its own year — the clean head rows on training tiles, which must also be LUCAS years, and the protected rows on evaluation tiles (no year fallback for crops)"
 }

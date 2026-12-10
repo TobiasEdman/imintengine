@@ -69,11 +69,25 @@ training, R5's resolved `TrainingConfig` is compared field by field with the
 control's `training_log.json`. Any difference other than `checkpoint_dir`
 (and `epochs` for the probe) refuses the run.
 
-Caveat: the control, like R4, trained on all tiles, including those that hold
-protected crop points. It saw their imagery and their map labels (LPIS crop
-classes among them), never their LUCAS labels. R5's student trains on the
-filtered cohort, so it has fewer training tiles than the control. Report both
-with any result.
+**Decision (Tobias, 2026-12-10): crop labels change only in the LUCAS survey
+years.** LUCAS crop truth is valid only for the year it was surveyed, 2018
+and 2022. R5 therefore replaces crop pixels only on training tiles of those
+years. Every other training tile keeps the control's labels byte-identical,
+its crop classes from that year's LPIS. The R5 label directory still covers
+the full control cohort, so the loader and recipe are unchanged. `prepare`
+derives the survey years from the truth and refuses if they differ from the
+declaration (`lucas_years`). The producer manifest records treated and
+copied tiles per year.
+
+Caveats, to report with any result:
+
+- The control, like R4, trained on all tiles, including those that hold
+  protected crop points. It saw their imagery and their map labels (LPIS crop
+  classes among them), never their LUCAS labels. R5's student trains on the
+  filtered cohort, so it has fewer training tiles than the control.
+- R5 changes crop labels on 2018 and 2022 training tiles only. The
+  comparison with the control measures that change, not a crop treatment of
+  the whole cohort.
 
 ## Training exposure
 
@@ -128,7 +142,7 @@ not rerun or change its experiment.
   error.
 
 Only already-crop pixels (classes 11..21) in the 504×504 centre window of each
-512×512 training label are replaced. `label_mask` contains raw SJV crop
+512×512 training label of a LUCAS survey year are replaced. `label_mask` contains raw SJV crop
 codes, not Boolean validity; it remains byte-identical metadata. Forest,
 background, crop/non-crop boundaries, border pixels and all other sidecar
 arrays remain identical. Fraction sidecars stay separately
@@ -164,18 +178,19 @@ let the inputs pass. The guards in `prepare`:
   tile's name or year, refuses. If it fires, Tobias decides what happens.
   Overlap between training and validation footprints is reported as a
   count, not refused: the control's split has the same.
-- Two checks on training tiles are counted, each under its declared policy
-  (`training_tile_checks`).
-  - **`frame_2016`: report** (Tobias, 2026-12-10). Training tiles without the
-    2016 frame are counted and listed in the bundle and the training manifest,
-    and stay in training as they did for the control. This is an explicit
-    exception to the repo rule that training tiles must carry `frame_2016`:
-    R5 reproduces the control's cohort.
-  - **`crop_year`: refuse.** It is not a property of the control's cohort,
-    since the control reads no LUCAS. It guards the truth R5 uses, which must
-    match the tile year (no year fallback for crops): the clean head-training
-    rows on a training tile. On an evaluation tile the protected rows'
-    year must match too, and a mismatch always refuses.
+- **`frame_2016`: report** (Tobias, 2026-12-10), under the declared policy
+  (`training_tile_checks`). Training tiles without the 2016 frame are counted
+  and listed in the bundle and the training manifest, and stay in training
+  as they did for the control. This is an explicit exception to the repo
+  rule that training tiles must carry `frame_2016`: R5 reproduces the
+  control's cohort.
+- **Truth years refuse, always.** Every LUCAS row R5 uses must lie on a tile
+  of its own year (no year fallback for crops). That means the clean
+  head-training rows on training tiles, whose year must also be a declared
+  LUCAS year, and the protected rows on evaluation tiles. This is not a
+  property of the control's cohort, since the control reads no LUCAS, so no
+  policy can relax it: otherwise the head could fit on a non-LUCAS-year
+  tile. `produce` repeats the check before it fits the head.
 
 The old all-backbone crop split is not rebuilt: its immutable point identities
 are reused, while a new inventory records the promoted embedding bytes.

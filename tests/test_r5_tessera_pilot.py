@@ -35,7 +35,7 @@ def rows(tile, offset, *, year=2022):
 
 def population():
     train, hold = rows("synthetic_train", 0), rows("synthetic_hold", 100)
-    overlapping = rows("synthetic_other_year", 100, year=2021)
+    overlapping = rows("synthetic_other_year", 100, year=2018)  # another LUCAS survey year
     source = pd.concat([train, hold, overlapping], ignore_index=True)
     return pd.concat([train, overlapping], ignore_index=True), hold, source
 
@@ -153,7 +153,7 @@ def prepared(tmp_path, monkeypatch):
     monkeypatch.setattr(pilot, "TILE_SIZE", 64)
     monkeypatch.setattr(pilot, "IMAGE_SIZE", 56)
     monkeypatch.setattr(pilot, "DEVICE", "cpu")
-    monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (2, 2))
+    monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (3, 3))
     train, hold, source = population()
     roots = {key: tmp_path / key for key in ("data_dir", "label_dir", "frac_dir")}
     for root in roots.values():
@@ -162,8 +162,10 @@ def prepared(tmp_path, monkeypatch):
     for key, control_key in pilot.CONTROL_ROOTS.items():
         monkeypatch.setitem(retrain.PATHS, control_key, str(roots[key]))
     (roots["label_dir"] / "_GATE_OK").write_text("ok\n")
-    for index, name in enumerate(("synthetic_train", "synthetic_hold", "synthetic_val")):
-        save_tile(roots["data_dir"] / f"{name}.npz", index)
+    # synthetic_2023: a training tile of a year without a LUCAS survey.
+    for index, name in enumerate(("synthetic_train", "synthetic_hold", "synthetic_val", "synthetic_2023")):
+        year = 2023 if name == "synthetic_2023" else 2022
+        save_tile(roots["data_dir"] / f"{name}.npz", index, year=year, tessera_year=year)
         label = np.full((64, 64), 11, np.uint8)
         label[20:24] = 2  # forest must survive the crop treatment
         np.savez_compressed(roots["label_dir"] / f"{name}.npz", label=label,
@@ -175,7 +177,8 @@ def prepared(tmp_path, monkeypatch):
                             frac_unreliable=np.zeros((64, 64), bool))
     # The control's cohort ledger, as the data root carries split files.
     # The control trained on synthetic_hold too: it holds protected crop points.
-    (roots["data_dir"] / "split_train.txt").write_text("synthetic_train.npz\nsynthetic_hold.npz\n")
+    (roots["data_dir"] / "split_train.txt").write_text(
+        "synthetic_train.npz\nsynthetic_hold.npz\nsynthetic_2023.npz\n")
     (roots["data_dir"] / "split_val.txt").write_text("synthetic_val.npz\n")
     frozen = tmp_path / "frozen"
     frozen.mkdir()
@@ -186,7 +189,7 @@ def prepared(tmp_path, monkeypatch):
         for name in (pilot.INDEX_NAME, pilot.VALIDATOR_HOLDOUT_INDEX_NAME)}}))
     source.to_parquet(tmp_path / "source.parquet", index=False)
     (tmp_path / "cohort.json").write_text(json.dumps({
-        "train": ["synthetic_train", "synthetic_hold"], "val": ["synthetic_val"]}))
+        "train": ["synthetic_train", "synthetic_hold", "synthetic_2023"], "val": ["synthetic_val"]}))
     nfi = tmp_path / "nfi"
     nfi.mkdir()
     pd.DataFrame({"synthetic": [1]}).to_parquet(nfi / "holdout.parquet")
@@ -209,13 +212,17 @@ def prepared(tmp_path, monkeypatch):
 
 def test_prepare_readback_and_immutable_bundle(prepared):
     inputs, out, manifest = prepared
-    assert manifest["splits"]["train"] == ["synthetic_train"]
+    assert manifest["splits"]["train"] == ["synthetic_2023", "synthetic_train"]
     assert manifest["counts"]["overlapping_point_ids"] == 11
-    assert manifest["counts"]["control_cohort"] == {"train": 2, "val": 1}
+    assert manifest["counts"]["control_cohort"] == {"train": 3, "val": 1}
+    assert manifest["counts"]["training_tiles_by_year"] == {"2022": 1, "2023": 1}
+    assert manifest["lucas_years"] == [2018, 2022]
+    assert {name: entry["year"] for name, entry in manifest["inventory"].items()} == {
+        "synthetic_2023": 2023, "synthetic_train": 2022, "synthetic_val": 2022, "synthetic_hold": 2022}
     assert manifest["counts"]["train_val_footprint_overlaps"] == 0
     assert manifest["class_stats"] is None  # no class_stats.json: uniform weights, as the control
-    assert manifest["training_tile_checks"]["policies"] == {"frame_2016": "report", "crop_year": "refuse"}
-    assert manifest["training_tile_checks"]["failed"] == {"frame_2016": 0, "crop_year": 0}
+    assert manifest["training_tile_checks"]["policies"] == {"frame_2016": "report"}
+    assert manifest["training_tile_checks"]["failed"] == {"frame_2016": 0}
     assert len(pd.read_parquet(out / "train.parquet")) == 11
     assert len(pd.read_parquet(out / "holdout.parquet")) == 11
     loaded = pilot.load_bundle(out / "manifest.json", pilot.identity(out / "manifest.json")["sha256"])
@@ -330,17 +337,17 @@ def test_cohort_must_be_the_controls_loader_membership(prepared, tmp_path, monke
     inputs, _, _ = prepared
     data, labels = Path(inputs["data_dir"]), Path(inputs["label_dir"])
     cohort = None
+    control_train = ["synthetic_train", "synthetic_hold", "synthetic_2023"]
     if change == "missing_tile":
-        cohort = write_cohort(tmp_path, change, ["synthetic_train"], ["synthetic_val"])
+        cohort = write_cohort(tmp_path, change, control_train[:2], ["synthetic_val"])
     elif change == "extra_tile":
-        cohort = write_cohort(tmp_path, change, ["synthetic_train", "synthetic_hold", "x"], ["synthetic_val"])
+        cohort = write_cohort(tmp_path, change, [*control_train, "x"], ["synthetic_val"])
     elif change == "unlabelled":
         (labels / "synthetic_hold.npz").unlink()  # the loader's label gate drops it
     elif change == "val_in_split_train":
-        (data / "split_train.txt").write_text("synthetic_train.npz\nsynthetic_hold.npz\nsynthetic_val.npz\n")
-        cohort = write_cohort(tmp_path, change, ["synthetic_train", "synthetic_hold", "synthetic_val"],
-                              ["synthetic_val"])
-        monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (3, 3))  # past the count check
+        (data / "split_train.txt").write_text("".join(f"{n}.npz\n" for n in [*control_train, "synthetic_val"]))
+        cohort = write_cohort(tmp_path, change, [*control_train, "synthetic_val"], ["synthetic_val"])
+        monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (4, 4))  # past the count check
     elif change == "tiles_subdirectory":
         (data / "tiles").mkdir()
     else:
@@ -352,8 +359,8 @@ def test_cohort_must_be_the_controls_loader_membership(prepared, tmp_path, monke
 
 def test_training_count_must_lie_in_the_range_the_control_log_admits(prepared, tmp_path, monkeypatch):
     inputs, _, _ = prepared
-    monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (3, 5))
-    with pytest.raises(ValueError, match="2 training tiles; the control's training log admits 3..5"):
+    monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (4, 5))
+    with pytest.raises(ValueError, match="3 training tiles; the control's training log admits 4..5"):
         reprepare(inputs, tmp_path, "refused")
     assert not (tmp_path / "refused").exists()
 
@@ -415,9 +422,9 @@ def test_missing_frame_2016_is_reported_not_refused(prepared, tmp_path):
     save_tile(Path(inputs["data_dir"]) / "synthetic_train.npz", 0, has_frame_2016=0)
     manifest = reprepare(inputs, tmp_path, "reported")
     checks = manifest["training_tile_checks"]
-    assert checks["failed"] == {"frame_2016": 1, "crop_year": 0}
+    assert checks["failed"] == {"frame_2016": 1}
     assert checks["tiles"]["frame_2016"] == ["synthetic_train"]
-    assert manifest["splits"]["train"] == ["synthetic_train"]  # counted, never filtered
+    assert manifest["splits"]["train"] == ["synthetic_2023", "synthetic_train"]  # counted, never filtered
 
 
 def test_crop_year_checks_only_the_truth_r5_uses(prepared, tmp_path):
@@ -430,18 +437,26 @@ def test_crop_year_checks_only_the_truth_r5_uses(prepared, tmp_path):
     path = tmp_path / "source_extra.parquet"
     pd.concat([source, extra], ignore_index=True).to_parquet(path, index=False)
     manifest = reprepare(inputs, tmp_path, "narrow", source_index=pilot.identity(path))
-    assert manifest["training_tile_checks"]["failed"]["crop_year"] == 0
+    assert manifest["splits"]["train"] == ["synthetic_2023", "synthetic_train"]
 
 
-def test_crop_year_mismatch_on_a_training_tile_refuses(prepared, tmp_path, monkeypatch):
+def test_crop_year_mismatch_on_a_training_tile_refuses_whatever_the_policy(prepared, tmp_path, monkeypatch):
+    """No policy can let the head fit on truth of another year (Tobias 2026-12-10)."""
     inputs, _, _ = prepared
     save_tile(Path(inputs["data_dir"]) / "synthetic_train.npz", 0, year=2021, tessera_year=2021)
-    with pytest.raises(ValueError, match="'crop_year': 1.*policy 'refuse'"):
+    monkeypatch.setattr(pilot, "training_tile_policies", lambda: {"frame_2016": "report"})
+    with pytest.raises(ValueError, match="LUCAS crop year and tile year differ"):
         reprepare(inputs, tmp_path, "refused")
     assert not (tmp_path / "refused").exists()
-    # The policy is the declaration's, per check: under "report" it is counted instead.
-    monkeypatch.setattr(pilot, "training_tile_policies", lambda: {"frame_2016": "report", "crop_year": "report"})
-    assert reprepare(inputs, tmp_path, "reported")["training_tile_checks"]["failed"]["crop_year"] == 1
+    assert pilot.TRAINING_TILE_CHECKS == ("frame_2016",)
+
+
+def test_survey_years_must_be_the_declared_lucas_years(prepared, tmp_path, monkeypatch):
+    inputs, _, _ = prepared
+    monkeypatch.setattr(pilot, "lucas_years", lambda: {2022})
+    with pytest.raises(ValueError, match=r"survey years \[2018, 2022\] are not the declared LUCAS years \[2022\]"):
+        reprepare(inputs, tmp_path, "refused")
+    assert not (tmp_path / "refused").exists()
 
 
 @pytest.mark.parametrize("change", ["source", "empty", "year"])
@@ -465,18 +480,24 @@ def test_validate_tile_counts_training_checks_and_refuses_other_tiles(prepared):
     _, _, manifest = prepared
     path = Path(manifest["inventory"]["synthetic_train"]["tile"]["path"])
     save_tile(path, 0, has_frame_2016=0)
-    assert pilot.validate_tile(path, training=True, crop_years={2021})[1] == ["crop_year", "frame_2016"]
-    assert pilot.validate_tile(path, training=False, crop_years=set())[1] == []
-    with pytest.raises(ValueError, match="crop year"):
-        pilot.validate_tile(path, training=False, crop_years={2021})
+    assert pilot.validate_tile(path, training=True, crop_years={2022})[1:] == (["frame_2016"], 2022)
+    assert pilot.validate_tile(path, training=False, crop_years=set())[1:] == ([], 2022)
+    for training in (True, False):
+        with pytest.raises(ValueError, match="crop year"):
+            pilot.validate_tile(path, training=training, crop_years={2021})
 
 
 def test_real_cpu_extraction_fit_dense_overlay_readback(prepared, tmp_path):
     _, _, manifest = prepared
     result = pilot.produce(manifest, tmp_path / "produced", "cpu")
     assert result["state"] == "sidecars_produced_not_training_approved"
-    assert list(result["training_labels"]) == ["synthetic_train"]
+    assert set(result["training_labels"]) == {"synthetic_train", "synthetic_2023"}
     assert list(result["validation_labels"]) == ["synthetic_val"]
+    assert result["label_treatment"] == {"lucas_years": [2018, 2022], "treated": {"2022": 1},
+                                         "copied": {"2023": 1}}
+    # A training tile of a year without a LUCAS survey keeps the control's labels, byte for byte.
+    assert (Path(result["training_labels"]["synthetic_2023"]["path"]).read_bytes()
+            == Path(manifest["inventory"]["synthetic_2023"]["label"]["path"]).read_bytes())
     assert not (tmp_path / "produced/labels/synthetic_hold.npz").exists()
     # Validation labels are the control's own bytes, not pseudo-labels.
     assert (Path(result["validation_labels"]["synthetic_val"]["path"]).read_bytes()
@@ -494,6 +515,15 @@ def test_real_cpu_extraction_fit_dense_overlay_readback(prepared, tmp_path):
         assert np.isin(after["label"][allowed], pilot.CROP_CLASSES).all()
     features = pd.read_parquet(result["features"]["path"])
     assert len(features) == 11 and len([c for c in features if c.startswith("f")]) == 128
+
+
+def test_produce_refuses_head_rows_off_a_lucas_year_tile(prepared, tmp_path):
+    _, _, manifest = prepared
+    tampered = deepcopy(manifest)
+    tampered["inventory"]["synthetic_train"]["year"] = 2023
+    with pytest.raises(ValueError, match="head rows lie off a LUCAS-year tile"):
+        pilot.produce(tampered, tmp_path / "produced", "cpu")
+    assert not (tmp_path / "produced").exists()
 
 
 @pytest.mark.parametrize("change", ["other_sha", "other_artifact"])
@@ -702,7 +732,8 @@ def test_experiment_declaration_matches_executable_contract():
     assert baseline["producer"] == student["recipe_job"] == str(CONTROL_JOB.relative_to(ROOT))
     assert student["epochs"] == runner.CONTROL_EPOCHS
     assert tuple(student["aux_channel_names"]) == pilot.AUX_CHANNEL_NAMES == EXPECTED_R4_AUX
-    assert pilot.training_tile_policies() == {"frame_2016": "report", "crop_year": "refuse"}
+    assert pilot.training_tile_policies() == {"frame_2016": "report"}
+    assert pilot.lucas_years() == {2018, 2022} and "2026-12-10" in declaration["lucas_years"]["decision"]
     assert "2026-12-10" in declaration["training_tile_checks"]["frame_2016"]["decision"]
     assert "R5-piloten" in (ROOT / "CLAUDE.md").read_text()  # the repo rule points at the exception
     # The control is the teacher too (Tobias 2026-12-10); R4 is neither.
@@ -899,6 +930,16 @@ def test_production_checks_validation_bytes_and_runtime(prepared, tmp_path):
     tampered["validation_labels"]["synthetic_val"] = pilot.identity(copy)
     with pytest.raises(ValueError, match="validation labels differ from the control's"):
         runner.validate_production(bundle, tampered, bundle_sha)
+    # The same for a training tile outside the LUCAS years.
+    copy = Path(produced["training_labels"]["synthetic_2023"]["path"])
+    with np.load(copy) as z:
+        payload = dict(z)
+    payload["label"][0, 0] = 3
+    np.savez_compressed(copy, **payload)
+    tampered = deepcopy(produced)
+    tampered["training_labels"]["synthetic_2023"] = pilot.identity(copy)
+    with pytest.raises(ValueError, match="training labels of non-LUCAS-year tiles differ"):
+        runner.validate_production(bundle, tampered, bundle_sha)
 
 
 def test_r5_against_the_control_through_one_evaluator(prepared, tmp_path, monkeypatch):
@@ -916,7 +957,7 @@ def test_r5_against_the_control_through_one_evaluator(prepared, tmp_path, monkey
         retrain.train_args("control", 1, str(control_dir), {**retrain.PATHS, "r2_label_dir": inputs["label_dir"]}),
         control_dir / "train_unified.log")
     # The control trained on the protected-point tile; R5's label gate drops it (below).
-    assert runner.resolved_cohort((control_dir / "train_unified.log").read_text()) == [(2, 1)]
+    assert runner.resolved_cohort((control_dir / "train_unified.log").read_text()) == [(3, 1)]
     out = tmp_path / "bundle_control"
     bundle = pilot.prepare({**inputs, **bind_control(monkeypatch, control_dir / "best_model.pt")}, out)
     bundle_sha = pilot.identity(out / "manifest.json")["sha256"]
@@ -937,7 +978,7 @@ def test_r5_against_the_control_through_one_evaluator(prepared, tmp_path, monkey
         assert run["arm"] == "r5" and run["mode"] == mode and run["completed_epochs"] == 1
         assert run["state"] == ("probe_complete" if mode == "probe" else "training_complete")
         assert run["recipe_differences"] == ["checkpoint_dir"] and run["problems"] == []
-        assert [tuple(counts) for counts in run["resolved_cohort"]] == [(1, 1)]
+        assert [tuple(counts) for counts in run["resolved_cohort"]] == [(2, 1)]
         assert run["production"]["manifest"] == produced
         args = flags(run["train_unified_args"])
         assert args["--label-dir"] == str(tmp_path / "produced/labels")

@@ -55,7 +55,7 @@ DEVICE = "cuda"
 AUX_CHANNEL_NAMES = ("height", "volume", "basal_area", "diameter", "dem", "vpp_sosd",
                      "vpp_eosd", "vpp_length", "vpp_maxv", "vpp_minv", "markfukt")
 # Training-tile checks counted under the declared policy (config training_tile_checks).
-TRAINING_TILE_CHECKS = ("frame_2016", "crop_year")
+TRAINING_TILE_CHECKS = ("frame_2016",)
 # Student config fields that may differ from the control's.
 RECIPE_DIFFERENCES = frozenset({"checkpoint_dir"})
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
@@ -197,12 +197,12 @@ def exclude_protected(distill: pd.DataFrame, holdout: pd.DataFrame,
     return clean.reset_index(drop=True), sorted(forbidden), counts
 
 
-def validate_tile(path: Path, *, training: bool, crop_years: set[int]) -> tuple[dict, list[str]]:
-    """Refuse a tile without complete v2 embeddings, matching years or geometry.
+def validate_tile(path: Path, *, training: bool, crop_years: set[int]) -> tuple[dict, list[str], int]:
+    """Refuse a tile without complete v2 embeddings, matching years or geometry,
+    or whose LUCAS truth (``crop_years``) is of another year.
 
-    Returns its EPSG:3006 bbox and, for a training tile, the training-tile
-    checks (TRAINING_TILE_CHECKS) it fails; ``prepare`` applies each check's
-    declared policy. A crop-year mismatch on any other tile refuses.
+    Returns its EPSG:3006 bbox, the training-tile checks (TRAINING_TILE_CHECKS)
+    it fails, for ``prepare`` to apply each check's declared policy, and its year.
     """
     with np.load(path, allow_pickle=False) as tile:
         emb = tile["tessera"]
@@ -214,17 +214,13 @@ def validate_tile(path: Path, *, training: bool, crop_years: set[int]) -> tuple[
         year = resolve_tile_year(tile)
         if year is None or int(tile.get("tessera_year", -1)) != year:
             raise ValueError("Tessera and spectral years must match exactly")
-        failed = []
         if crop_years and crop_years != {year}:
-            if not training:
-                raise ValueError("LUCAS crop year and tile year differ")
-            failed.append("crop_year")
-        if training and int(tile.get("has_frame_2016", 0)) != 1:
-            failed.append("frame_2016")
+            raise ValueError("LUCAS crop year and tile year differ")
+        failed = ["frame_2016"] if training and int(tile.get("has_frame_2016", 0)) != 1 else []
         bbox = resolve_tile_bbox(name=path.stem, tile=TileConfig(size_px=TILE_SIZE), npz_data=tile)
         if bbox is None:
             raise ValueError("tile lacks geometry for spatial partition validation")
-        return bbox, failed
+        return bbox, failed, int(year)
 
 
 def verify_control_source(root: Path = SOURCE_ROOT) -> None:
@@ -250,6 +246,11 @@ def control_train_tile_range() -> tuple[int, int]:
     """The control's training-tile count, bounded by its pinned training log (see the declaration)."""
     low, high = json.loads(DECLARATION.read_text())["control_cohort"]["train_tiles"]
     return low, high
+
+
+def lucas_years() -> set[int]:
+    """The LUCAS survey years whose truth is valid crop truth (Tobias, 2026-12-10)."""
+    return set(json.loads(DECLARATION.read_text())["lucas_years"]["years"])
 
 
 def training_tile_policies() -> dict[str, str]:
@@ -388,6 +389,11 @@ def prepare(inputs: dict, out: Path) -> dict:
     )
     train = sorted(set(cohort["train"]) - set(forbidden))
     holdout = join_year(frames[VALIDATOR_HOLDOUT_INDEX_NAME], source)
+    declared_years = lucas_years()
+    survey_years = set(join_year(frames[INDEX_NAME], source).Year) | set(holdout.Year)
+    if survey_years != declared_years:
+        raise ValueError(f"the truth's survey years {sorted(survey_years)} are not the "
+                         f"declared LUCAS years {sorted(declared_years)}")
     # The control's class weights: <data_dir>/class_stats.json, or uniform if absent.
     stats_path = data_dir / "class_stats.json"
     class_stats = identity(stats_path) if stats_path.is_file() else None
@@ -405,18 +411,23 @@ def prepare(inputs: dict, out: Path) -> dict:
         path = data_dir / f"{name}.npz"
         years = (head_years if name in train else truth_years).get(name, set())
         before = identity(path)
-        bbox, failed = validate_tile(path, training=name in train, crop_years=years)
+        bbox, failed, year = validate_tile(path, training=name in train, crop_years=years)
         if identity(path) != before:
             raise ValueError("tile changed during preparation")
         for check in failed:
             failed_tiles[check].append(name)
-        entry = {"tile": before, "bbox_3006": bbox}
+        entry = {"tile": before, "bbox_3006": bbox, "year": year}
         if name in student_names:
             for kind, root in (("label", "label_dir"), ("fraction", "frac_dir")):
                 entry[kind] = identity(Path(roots[root]) / f"{name}.npz")
             with np.load(io.BytesIO(capture(entry["fraction"])), allow_pickle=False) as fractions:
                 validate_fraction_sidecar(fractions, TILE_SIZE, TILE_SIZE)
         inventory[name] = entry
+    # The head fits only on truth of its own tile's year, a LUCAS survey year.
+    head_rows_elsewhere = int(sum(inventory[tile]["year"] != year or year not in declared_years
+                                  for tile, year in zip(clean.tile_name, clean.Year)))
+    if head_rows_elsewhere:
+        raise ValueError(f"{head_rows_elsewhere} head rows lie off a LUCAS-year tile of their own year")
     policies = training_tile_policies()
     refused = {check: len(tiles) for check, tiles in failed_tiles.items()
                if tiles and policies[check] == "refuse"}
@@ -425,7 +436,12 @@ def prepare(inputs: dict, out: Path) -> dict:
     inside = protected_points_in_training(train, holdout, inventory)
     if inside:
         raise ValueError(f"{inside} protected crop points lie inside training-tile footprints")
+    by_year = {}
+    for name in train:
+        by_year.setdefault(str(inventory[name]["year"]), 0)
+        by_year[str(inventory[name]["year"])] += 1
     counts |= {"control_cohort": {split: len(expected[split]) for split in ("train", "val")},
+               "training_tiles_by_year": dict(sorted(by_year.items())),
                "train_val_footprint_overlaps": train_val_overlaps(train, sorted(cohort["val"]), inventory),
                "protected_points_in_training_footprints": inside}
     for frame in (clean, holdout):
@@ -440,6 +456,7 @@ def prepare(inputs: dict, out: Path) -> dict:
         "indices": {name: identity(out / name) for name in ("train.parquet", "holdout.parquet")},
         "splits": {"train": train, "val": sorted(cohort["val"])}, "forbidden_tiles": forbidden,
         "inventory": inventory, "counts": counts, "class_stats": class_stats,
+        "lucas_years": sorted(declared_years),
         "split_files": split_files,
         # Reported checks keep their tiles in training, as the control trained on them.
         "training_tile_checks": {"policies": policies,
@@ -564,6 +581,11 @@ def produce(bundle: dict, out: Path, device: str, *, runtime: dict | None = None
         store["handle"].remove()
         raise ValueError("the teacher must expose 128 gated pre-classifier features")
     expected = pd.read_parquet(bundle["indices"]["train.parquet"]["path"])
+    lucas = set(bundle["lucas_years"])
+    if any(bundle["inventory"][tile]["year"] not in lucas or bundle["inventory"][tile]["year"] != year
+           for tile, year in zip(expected.tile_name, expected.Year)):
+        raise ValueError("head rows lie off a LUCAS-year tile of their own year")
+    treated = [name for name in bundle["splits"]["train"] if bundle["inventory"][name]["year"] in lucas]
     index = expected.copy()
     index[["row", "col"]] -= (TILE_SIZE - IMAGE_SIZE) // 2
     identities = {entry["tile"]["path"]: (entry["tile"]["size"], entry["tile"]["sha256"])
@@ -587,7 +609,7 @@ def produce(bundle: dict, out: Path, device: str, *, runtime: dict | None = None
         labels = out / "labels"
         labels.mkdir()
         outputs = {}
-        for name in bundle["splits"]["train"]:
+        for name in treated:
             entry = bundle["inventory"][name]
             store["feat"] = None
             infcmp.run_inference(
@@ -607,15 +629,27 @@ def produce(bundle: dict, out: Path, device: str, *, runtime: dict | None = None
             outputs[name] = identity(labels / f"{name}.npz")
     finally:
         store["handle"].remove()
+    # LUCAS truth is crop truth only in its survey years; other training tiles
+    # keep the control's labels, their crops from that year's LPIS.
     # train_unified.py reads one --label-dir for both splits, as the control
     # did: validation tiles get byte-identical copies of the control's labels.
-    validation = {}
-    for name in bundle["splits"]["val"]:
+    treated_names = set(treated)
+    copied = [name for name in bundle["splits"]["train"] if name not in treated_names]
+
+    def copy_label(name: str) -> dict:
         (labels / f"{name}.npz").write_bytes(capture(bundle["inventory"][name]["label"]))
-        validation[name] = identity(labels / f"{name}.npz")
+        return identity(labels / f"{name}.npz")
+    outputs |= {name: copy_label(name) for name in copied}
+    validation = {name: copy_label(name) for name in bundle["splits"]["val"]}
+    treatment = {"lucas_years": sorted(lucas), "treated": {}, "copied": {}}
+    for kind, names in (("treated", treated), ("copied", copied)):
+        for name in names:
+            year = str(bundle["inventory"][name]["year"])
+            treatment[kind][year] = treatment[kind].get(year, 0) + 1
     report = {"schema": SCHEMA, "state": "sidecars_produced_not_training_approved",
               "head": head_identity, "features": identity(out / "features.parquet"),
               "training_labels": outputs, "validation_labels": validation,
+              "label_treatment": treatment,
               "bundle_sha256": bundle_sha256 or digest(json_bytes(bundle)),
               "runtime": runtime}
     (out / "manifest.json").write_bytes(json_bytes(report))
