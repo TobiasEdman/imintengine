@@ -33,6 +33,9 @@ on:
       - 'scripts/run_r5_tessera.py'
       - 'config/r5_tessera_pilot.json'
       - 'imint/training/unified_dataset.py'
+      - 'scripts/im023_retrain.py'
+      - 'scripts/train_unified.py'
+      - 'imint/training/trainer.py'
   # Every PR runs so that "Build summary" always reports and can be a
   # required check. select_images builds only images whose paths changed;
   # a PR touching none of them skips pr_build and the summary passes.
@@ -56,7 +59,8 @@ permissions:
 # fortfarande bygger så avbryts den föregående.
 concurrency:
   group: build-images-${{ github.ref }}
-  cancel-in-progress: true
+  # A push to main publishes; never cancel it half-way. PR runs may be superseded.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   select_images:

@@ -105,12 +105,13 @@ not rerun or change its experiment.
 [`scripts/r5_tessera_pilot.py`](../../scripts/r5_tessera_pilot.py) provides:
 
 - `prepare`: verify frozen inputs, recompute exclusion, require all 11 crop
-  classes after exclusion, check promoted embeddings, exact annual matching and
-  training `frame_2016`, then create a private bundle with byte inventories,
+  classes after exclusion, check promoted embeddings and exact annual
+  matching, then create a private bundle with byte inventories,
   clean/protected indices and train/validation membership. It binds the
   control checkpoint by its pinned digest, in two named roles (teacher and
-  baseline), the control's completed training log beside it, and the data
-  root's `class_stats.json`
+  baseline), and the control's final training log by its pinned digest
+  (`5548efd8…`). The log must sit beside the checkpoint and name its
+  directory. It also binds the data root's `class_stats.json` (or its absence)
   and split files, which the student's loader reads as the control's did.
   No input is modified and an existing output directory is refused.
 - `produce`: authenticate that bundle and the sealed image, load the bound
@@ -139,9 +140,37 @@ pseudo-labels are produced; both arms validate against the control's labels.
 `backbone=tessera_v1` is the registry architecture name. The data contract is
 **`tessera_source=geotessera-0.10.2`**, with valid nonempty `(128,512,512)` arrays,
 positive presence flags and exact embedding/spectral/label year agreement.
-The preparation also rejects positive-area footprint overlap between training
-and validation or protected holdout tiles, independently of names and years.
 Geometry uses the shared bbox resolver; no missing geometry is silently accepted.
+
+**A refusal means stop, never filter.** No guard drops a tile or a point to
+let the inputs pass. The guards in `prepare`:
+
+- The roots must be the control's (`scripts/im023_retrain.py` `PATHS`):
+  `data_dir`, `label_dir` (`/cephfs/distill/tessera_r2`, with `_GATE_OK`) and
+  `frac_dir`.
+- The `cohort` must equal the control's loader membership, resolved as
+  `UnifiedDataset` resolves it for TESSERA. That is each split file's names
+  present in the tile root, then the label-dir gate. A `tiles/` subdirectory,
+  which would become the loader's tile root, is refused. So is a split file
+  that lists a tile twice, and a validation tile listed in `split_train.txt`.
+  The bundle records both counts, to compare with the control pod's
+  `Train: N tiles, Val: M tiles` line.
+- A protected crop point inside any training-tile footprint, whatever the
+  tile's name or year, refuses. Overlap between training and validation
+  footprints is reported as a count, not refused: the control's split has
+  the same.
+- Two checks on training tiles are counted, each under its declared policy
+  (`training_tile_checks`).
+  - **`frame_2016`: report** (Tobias, 2026-12-10). Training tiles without the
+    2016 frame are counted and listed in the bundle and the training manifest,
+    and stay in training as they did for the control. This is an explicit
+    exception to the repo rule that training tiles must carry `frame_2016`:
+    R5 reproduces the control's cohort.
+  - **`crop_year`: refuse.** It is not a property of the control's cohort,
+    since the control reads no LUCAS. It guards R5's crop-head truth, the
+    LUCAS crop points on R5's training tiles, which must match the tile year
+    (no year fallback for crops). A crop-year mismatch on a validation or
+    holdout tile always refuses.
 The old all-backbone crop split is not rebuilt: its immutable point identities
 are reused, while a new inventory records the promoted embedding bytes.
 
@@ -165,12 +194,12 @@ JSON fields. Every artifact record contains `path` and a reviewed full
 | `frac_dir` | Original Trädslag fraction root |
 
 The cohort is the control's resolved membership: the tiles its loader
-admitted from the data root's split files and the R4 label sidecars. The
-control did not log its tiles, so re-resolve them with the same loader and
-check the counts against the control's run before preparing. If its
-membership cannot be recovered, stop and report rather than substitute a
-reconstruction: the control is not retrained, so the validation tiles must be
-tiles it did not train on. All indices, inventories and per-tile outputs
+admitted from the data root's split files and the R4 label sidecars.
+`prepare` refuses any other cohort. The control did not log its tiles, so
+compare the bundle's recorded counts with the control pod's
+`Train: N tiles, Val: M tiles` line. If they differ or cannot be confirmed,
+stop and report rather than substitute a reconstruction: the control is not
+retrained, so the validation tiles must be tiles it did not train on. All indices, inventories and per-tile outputs
 remain on private storage. Commit no real IDs, coordinates, tile names or
 results to the public repository.
 
@@ -200,9 +229,18 @@ actual `probe`, `train`, `evaluate` and `evaluate-control` entrypoints. All
 require the verified bundle and the sealed runtime. `probe`, `train` and
 `evaluate` also take a hash-bound producer/training artifact;
 `evaluate-control` takes none and reads the bundle's baseline.
+`train` also takes this run's hash-bound `probe_complete` manifest: same
+bundle, runtime and production, same arguments except `--epochs` and
+`--checkpoint-dir`. Training and both evaluations run on CUDA only, and the
+device is part of the evaluation identity.
 `probe` and `train` run `train_unified.main()` in process with the control's
-arguments as described above, and refuse to start if an `IMINT_*` variable
-would override them. The loader drops a listed tile it cannot find or
+arguments as described above, into `r5_student_probe` and `r5_student`. They
+refuse to start if an `IMINT_*` variable would override the arguments. They
+also refuse if the training code differs from the control's: the declaration
+records the sha256 of every file under `scripts/train_unified.py`,
+`scripts/im023_retrain.py`, `imint/training`, `imint/fm`, `imint/metrics.py`
+and `imint/schema` at `59bd048`. The image smoke checks the same and loads
+`train_unified.py` and the trainer. The loader drops a listed tile it cannot find or
 that has no label sidecar, so the runner requires the train and validation
 counts it reports to equal the bundle's. Each training report retains the canonical producer
 manifest, the exact arguments, the resolved cohort counts and the recipe
@@ -216,7 +254,11 @@ evaluator. It writes actual ordered key/truth hashes,
 LULC sample/mask/label hashes, per-point predictions, cached rasters and both
 confusion matrices. The LULC mask is `target != 0`, exactly the shared v2
 metric. The comparator rejects probe results even if their numeric metrics
-happen to meet the criterion. LUCAS holdout accuracy never selects an R5 epoch.
+happen to meet the criterion. It also checks the training manifest R5's
+record carries: completed, no problems, recipe differences only in
+`checkpoint_dir`, the evaluated checkpoint its own and not the control's.
+The teacher and both evaluated checkpoints must declare the control's
+ordered aux channels. LUCAS holdout accuracy never selects an R5 epoch.
 
 Two parts of the control's run are not reproduced. The control ran in
 `python:3.11-slim` with torch 2.5.1+cu121 and unpinned timm, numpy, scipy and

@@ -41,17 +41,47 @@ import im023_retrain as retrain
 CONTROL_VARIANT = "control"
 CONTROL_EPOCHS = 30
 CONTROL_CHECKPOINT_DIR = "/cephfs/checkpoints/im023/tessera_control"
-# Fields the student's resolved TrainingConfig may differ from the control's in.
-RECIPE_DIFFERENCES = frozenset({"checkpoint_dir"})
+# The checkpoint directory's name is the trainer's run id (/data/results/<name>).
+STUDENT_RUN = {"probe": "r5_student_probe", "train": "r5_student"}
 # TrainingConfig.__post_init__ lets these override explicit arguments; the
 # control ran without them, so R5 refuses to train with any of them set.
 IMINT_OVERRIDES = ("IMINT_BATCH_SIZE", "IMINT_NUM_WORKERS", "IMINT_EPOCHS",
                    "IMINT_DEVICE", "IMINT_DATA_DIR")
 _COHORT_LINE = re.compile(r"Train: (\d+) tiles, Val: (\d+) tiles")
+SOURCE_ROOT = Path(__file__).resolve().parents[1]
 
 
 def declaration_identity() -> dict:
-    return pilot.identity(Path(__file__).resolve().parents[1] / "config/r5_tessera_pilot.json")
+    return pilot.identity(pilot.DECLARATION)
+
+
+def flags(tokens: Sequence[str]) -> dict[str, str | None]:
+    """Flag → value, last flag wins, as argparse reads the train_unified.py arguments."""
+    out, i = {}, 0
+    while i < len(tokens):
+        value = tokens[i + 1] if i + 1 < len(tokens) and not tokens[i + 1].startswith("--") else None
+        out[tokens[i]] = value
+        i += 1 if value is None else 2
+    return out
+
+
+def verify_control_source(root: Path = SOURCE_ROOT) -> None:
+    """Refuse unless the training code is byte for byte the control's (59bd048).
+
+    The declaration records every file under the training paths; an added,
+    missing or changed file refuses.
+    """
+    source = json.loads(pilot.DECLARATION.read_text())["control_source"]
+    files = source["files"]
+    for relative, sha256 in files.items():
+        path = root / relative
+        if not path.is_file() or pilot.identity(path)["sha256"] != sha256:
+            raise ValueError(f"{relative} differs from the control's source {source['git_sha']}")
+    for directory in source["directories"]:
+        present = {path.relative_to(root).as_posix() for path in (root / directory).rglob("*")
+                   if path.is_file() and "__pycache__" not in path.parts and not path.name.startswith(".")}
+        if present != {name for name in files if name.startswith(directory + "/")}:
+            raise ValueError(f"{directory} holds other files than the control's source")
 
 
 def student_args(roots: dict, label_dir: Path, checkpoint_dir: Path, *, epochs: int) -> list[str]:
@@ -66,9 +96,25 @@ def resolved_cohort(stdout: str) -> list[tuple[int, int]]:
     return [(int(train), int(val)) for train, val in _COHORT_LINE.findall(stdout)]
 
 
+def cohort_problems(stdout: str, bundle: dict) -> list[str]:
+    """train_unified.py drops listed tiles it cannot find or label, never adds:
+    equal counts mean exactly the bundle's membership."""
+    expected = (len(bundle["splits"]["train"]), len(bundle["splits"]["val"]))
+    if resolved_cohort(stdout) != [expected]:
+        return ["train_unified resolved a different cohort than the bundle"]
+    return []
+
+
 def recipe_differences(student: dict, control: dict) -> list[str]:
     return sorted(key for key in student.keys() | control.keys()
                   if student.get(key, object()) != control.get(key, object()))
+
+
+def recipe_problems(student: dict, control: dict, *, probe: bool) -> list[str]:
+    """The student's resolved TrainingConfig against the control's; the probe may differ in epochs."""
+    allowed = pilot.RECIPE_DIFFERENCES | ({"epochs"} if probe else set())
+    extra = sorted(set(recipe_differences(student, control)) - allowed)
+    return [f"R5's recipe diverges from the control's: {extra}"] if extra else []
 
 
 def validate_production(bundle: dict, produced: dict, bundle_sha256: str) -> Path:
@@ -93,6 +139,20 @@ def validate_production(bundle: dict, produced: dict, bundle_sha256: str) -> Pat
     if len(parents) != 1:
         raise ValueError("R5 labels must occupy one flat directory")
     return Path(parents.pop())
+
+
+def validate_probe(probe: dict, args: list[str], *, bundle_sha256: str, runtime: dict,
+                   produced: dict) -> None:
+    """``train`` needs this run's clean probe: same bundle, runtime and production,
+    same arguments except --epochs and --checkpoint-dir."""
+    def fixed(tokens):
+        return {k: v for k, v in flags(tokens).items() if k not in ("--epochs", "--checkpoint-dir")}
+    if (probe.get("schema") != pilot.SCHEMA or probe.get("mode") != "probe"
+            or probe.get("state") != "probe_complete" or probe.get("problems") != []
+            or probe.get("bundle_sha256") != bundle_sha256 or probe.get("runtime") != runtime
+            or probe.get("production", {}).get("canonical_sha256") != pilot.digest(pilot.json_bytes(produced))
+            or fixed(probe.get("train_unified_args", [])) != fixed(args)):
+        raise ValueError("train requires this run's clean probe_complete manifest")
 
 
 class _Tee(io.TextIOBase):
@@ -128,33 +188,37 @@ def _run_train_unified(args: list[str], log_path: Path) -> str:
 
 
 def train_arm(bundle: dict, produced: dict, out: Path, *, device: str, probe: bool,
-              bundle_sha256: str, runtime: dict, overrides: Sequence[str] = ()) -> dict:
-    """Train the R5 student, the only arm that trains.
-
-    ``overrides`` are appended to the arguments (last flag wins) for the local
-    CPU test only, as im023_retrain.py's arguments after ``--``. The control's
-    own training log decides whether the result is still its recipe.
-    """
+              bundle_sha256: str, runtime: dict, probe_manifest: dict | None = None) -> dict:
+    """Train the R5 student, the only arm that trains: ``probe`` first, then
+    ``train`` bound to that probe's manifest. The control's own training log
+    decides whether the result is still its recipe."""
     import torch
 
+    if device != pilot.DEVICE:
+        raise ValueError(f"R5 trains on {pilot.DEVICE} only, as the control did")
+    if probe != (probe_manifest is None):
+        raise ValueError("train requires the probe's manifest; probe takes none")
+    verify_control_source()
     labels_dir = validate_production(bundle, produced, bundle_sha256)
     if produced.get("runtime") != runtime:
         raise ValueError("producer runtime differs from student runtime")
-    control = pilot.baseline_config(pilot.capture(bundle["inputs"]["baseline_training_log"]))
+    control = pilot.baseline_config(pilot.capture(bundle["inputs"]["baseline_training_log"]),
+                                    bundle["roles"]["baseline"]["path"])
+    mode = "probe" if probe else "train"
+    checkpoint_dir = out / STUDENT_RUN[mode]
+    args = student_args(bundle["roots"], labels_dir, checkpoint_dir, epochs=1 if probe else CONTROL_EPOCHS)
+    if not probe:
+        validate_probe(probe_manifest, args, bundle_sha256=bundle_sha256, runtime=runtime, produced=produced)
     if out.exists():
         raise FileExistsError("training output already exists; never restart implicitly")
     out.mkdir(parents=True)
-    checkpoint_dir = out / "checkpoints"
-    args = student_args(bundle["roots"], labels_dir, checkpoint_dir,
-                        epochs=1 if probe else CONTROL_EPOCHS)
-    if device != "cuda":
-        args += ["--device", device]
-    args += list(overrides)
-    execution = {"schema": pilot.SCHEMA, "arm": pilot.TREATMENT_ARM, "mode": "probe" if probe else "train",
+    execution = {"schema": pilot.SCHEMA, "arm": pilot.TREATMENT_ARM, "mode": mode,
                  "bundle_sha256": bundle_sha256, "runtime": runtime,
                  "production": {"canonical_sha256": pilot.digest(pilot.json_bytes(produced)),
                                 "manifest": produced},
+                 "probe_sha256": None if probe else pilot.digest(pilot.json_bytes(probe_manifest)),
                  "train_unified_args": args, "declaration": declaration_identity(),
+                 "training_tile_checks": bundle["training_tile_checks"],
                  "train_tiles": bundle["splits"]["train"], "val_tiles": bundle["splits"]["val"]}
     (out / "execution.json").write_bytes(pilot.json_bytes(execution))
     if device == "cuda":
@@ -166,21 +230,15 @@ def train_arm(bundle: dict, produced: dict, out: Path, *, device: str, probe: bo
         torch.cuda.synchronize()
     elapsed = time.monotonic() - started
     log = json.loads((checkpoint_dir / "training_log.json").read_text())
-    resolved = resolved_cohort(stdout)
-    differences = recipe_differences(log["config"], control)
     report = {**execution, "elapsed_seconds": elapsed, "completed_epochs": len(log["epochs"]),
               "device": device,
               "gpu_name": torch.cuda.get_device_name() if device == "cuda" else None,
               "peak_gpu_bytes": torch.cuda.max_memory_allocated() if device == "cuda" else 0,
-              "resolved_cohort": resolved, "recipe_differences": differences,
+              "resolved_cohort": resolved_cohort(stdout),
+              "recipe_differences": recipe_differences(log["config"], control),
               "checkpoint": pilot.identity(checkpoint_dir / "best_model.pt"),
               "training_log": pilot.identity(checkpoint_dir / "training_log.json")}
-    allowed = RECIPE_DIFFERENCES | ({"epochs"} if probe else set())
-    problems = []
-    if resolved != [(len(bundle["splits"]["train"]), len(bundle["splits"]["val"]))]:
-        problems.append("train_unified resolved a different cohort than the bundle")
-    if set(differences) - allowed:
-        problems.append(f"R5's recipe diverges from the control's: {sorted(set(differences) - allowed)}")
+    problems = cohort_problems(stdout, bundle) + recipe_problems(log["config"], control, probe=probe)
     if (not log["epochs"] or log.get("status") not in {"completed", "stopped"}
             or not all(np.isfinite(row["train_loss"]) for row in log["epochs"])):
         problems.append("student training did not complete with finite loss")
@@ -203,6 +261,8 @@ def _evaluate_checkpoint(bundle: dict, checkpoint: dict, header: dict, out: Path
     from imint.metrics import compute_miou
     from imint.schema.unified_schema import NUM_CLASSES_BEFORE_BARRBLANDSKOG, UNIFIED_CLASSES
 
+    if device != pilot.DEVICE:
+        raise ValueError(f"evaluation runs on {pilot.DEVICE} only; the device is part of its identity")
     if out.exists():
         raise FileExistsError("evaluation output exists")
     pilot.capture(checkpoint)
@@ -214,6 +274,8 @@ def _evaluate_checkpoint(bundle: dict, checkpoint: dict, header: dict, out: Path
     )
     if size != pilot.IMAGE_SIZE or config.get("num_classes") != 28:
         raise ValueError("checkpoint grid/vocabulary differs from the pilot")
+    if tuple(config.get("enabled_aux_names") or ()) != pilot.AUX_CHANNEL_NAMES:
+        raise ValueError("checkpoint aux channels differ from the control's ordered set")
     holdout = pd.read_parquet(io.BytesIO(pilot.capture(bundle["indices"]["holdout.parquet"])))
     holdout = holdout.sort_values(pilot.KEYS).reset_index(drop=True)
     off = (pilot.TILE_SIZE - pilot.IMAGE_SIZE) // 2
@@ -254,7 +316,7 @@ def _evaluate_checkpoint(bundle: dict, checkpoint: dict, header: dict, out: Path
     pd.DataFrame(point_records).to_parquet(out / "crop_predictions.parquet", index=False)
     key_columns = [*pilot.KEYS, "Year", "row", "col"]
     record = {
-        "schema": pilot.SCHEMA, **header,
+        "schema": pilot.SCHEMA, **header, "device": device,
         "embedding_source": pilot.TESSERA_SOURCE, "metric_version": pilot.SEGMENTATION_METRIC_VERSION,
         "protocol_sha256": bundle_sha256,
         "runtime_sha256": pilot.digest(pilot.json_bytes(runtime)),
@@ -311,6 +373,8 @@ def main() -> None:
                         help="produce manifest for train/probe; training manifest for evaluate; "
                              "not used by evaluate-control, which reads the bundle's baseline")
     parser.add_argument("--artifact-sha256")
+    parser.add_argument("--probe-manifest", type=Path, help="train only: this run's probe manifest")
+    parser.add_argument("--probe-manifest-sha256")
     parser.add_argument("--runtime-manifest", type=Path, required=True)
     parser.add_argument("--source-git-sha", required=True)
     parser.add_argument("--image", required=True)
@@ -322,6 +386,13 @@ def main() -> None:
             parser.error("evaluate-control reads the bundle's baseline; --artifact is refused")
     elif args.artifact is None or args.artifact_sha256 is None:
         parser.error(f"{args.stage} requires --artifact and --artifact-sha256")
+    has_probe = args.probe_manifest is not None or args.probe_manifest_sha256 is not None
+    if args.stage == "train" and (args.probe_manifest is None or args.probe_manifest_sha256 is None):
+        parser.error("train requires --probe-manifest and --probe-manifest-sha256")
+    if args.stage != "train" and has_probe:
+        parser.error(f"{args.stage} takes no --probe-manifest")
+    if args.device != pilot.DEVICE:
+        parser.error(f"--device must be {pilot.DEVICE}")
     runtime = pilot.production_runtime(args.runtime_manifest, args.source_git_sha, args.image)
     bundle = pilot.load_bundle(args.bundle, args.bundle_sha256)
     if args.stage == "evaluate-control":
@@ -335,8 +406,11 @@ def main() -> None:
                               runtime=runtime, device=args.device)
         print(json.dumps({"arm": result["arm"], "evaluation_written": True}))
     else:
+        probe_manifest = (None if args.stage == "probe" else json.loads(pilot.capture(
+            {"path": str(args.probe_manifest), "sha256": args.probe_manifest_sha256})))
         result = train_arm(bundle, artifact, args.out, device=args.device,
-                           probe=args.stage == "probe", bundle_sha256=args.bundle_sha256, runtime=runtime)
+                           probe=args.stage == "probe", bundle_sha256=args.bundle_sha256,
+                           runtime=runtime, probe_manifest=probe_manifest)
         print(json.dumps({"state": result["state"], "elapsed_seconds": result["elapsed_seconds"]}))
 
 

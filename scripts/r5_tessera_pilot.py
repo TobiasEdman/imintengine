@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_lucas_crop_split import (
     CROP_CLASSES, INDEX_NAME, VALIDATOR_HOLDOUT_INDEX_NAME, _point_id_values,
 )
+import im023_retrain as retrain
 from imint.metrics import SEGMENTATION_METRIC_VERSION, miou_from_confusion
 from imint.training.tile_time import resolve_tile_year
 from imint.training.tile_bbox import resolve_tile_bbox
@@ -42,6 +43,22 @@ SHA = re.compile(r"[0-9a-f]{64}")
 # embeddings. The comparison baseline (Tobias, 2026-12-09) and the crop head's
 # teacher (Tobias, 2026-12-10): R4 trained on the retired v1 embeddings.
 CONTROL_CHECKPOINT_SHA256 = "d2f3e390ceddc53ff7ca49b114740c1a058b6145bdc6ed8a34c768bc465508e8"
+# Its final training_log.json: completed, 30 epochs, checkpoint_dir
+# /cephfs/checkpoints/im023/tessera_control (evidence copy
+# im023-full-runs-20261106/control_training_log_final.json).
+CONTROL_TRAINING_LOG_SHA256 = "5548efd8cc8c1c1e3910f97ef83e58ed0e457d0f240607f811861854d9ad9c2e"
+# Bundle root → the control's root in scripts/im023_retrain.py PATHS.
+CONTROL_ROOTS = {"data_dir": "data_dir", "label_dir": "r2_label_dir", "frac_dir": "frac_dir"}
+# Training and both evaluations run on the GPU; the device is part of the evaluation identity.
+DEVICE = "cuda"
+# The control's ordered aux channels (R4's flags with --enable-markfukt).
+AUX_CHANNEL_NAMES = ("height", "volume", "basal_area", "diameter", "dem", "vpp_sosd",
+                     "vpp_eosd", "vpp_length", "vpp_maxv", "vpp_minv", "markfukt")
+# Training-tile checks counted under the declared policy (config training_tile_checks).
+TRAINING_TILE_CHECKS = ("frame_2016", "crop_year")
+# Student config fields that may differ from the control's.
+RECIPE_DIFFERENCES = frozenset({"checkpoint_dir"})
+DECLARATION = Path(__file__).resolve().parents[1] / "config/r5_tessera_pilot.json"
 BASELINE_ARM = "im023_control"
 TREATMENT_ARM = "r5"
 # What the two evaluation records must share. Training is not compared here:
@@ -97,13 +114,15 @@ def validate_fraction_sidecar(payload, h: int, w: int) -> tuple[np.ndarray, np.n
     return frac.astype(np.float32), unreliable.astype(bool)
 
 
-def baseline_config(training_log: bytes) -> dict:
+def baseline_config(training_log: bytes, checkpoint_path: str) -> dict:
     """The control's resolved TrainingConfig, from its completed training_log.json."""
     log = json.loads(training_log)
     config = log.get("config")
     if (log.get("status") != "completed" or not isinstance(config, dict)
             or config.get("backbone_name") != "tessera_v1" or config.get("num_classes") != 28):
         raise ValueError("baseline training log is not a completed 28-class TESSERA run")
+    if Path(str(config.get("checkpoint_dir"))) != Path(checkpoint_path).parent:
+        raise ValueError("the baseline training log names another checkpoint directory")
     return config
 
 
@@ -129,8 +148,9 @@ def canonical_index(frame: pd.DataFrame, *, crops_only: bool) -> pd.DataFrame:
     if crops_only:
         if not set(frame.unified_class) <= set(CROP_CLASSES):
             raise ValueError("frozen crop truth must use classes 11..21")
-        if not frame[["row", "col"]].apply(lambda c: c.between(4, 507)).all().all():
-            raise ValueError("crop point outside the fixed 504 centre window")
+        off = (TILE_SIZE - IMAGE_SIZE) // 2
+        if not frame[["row", "col"]].apply(lambda c: c.between(off, TILE_SIZE - off - 1)).all().all():
+            raise ValueError(f"crop point outside the fixed {IMAGE_SIZE} centre window")
     return frame.sort_values(KEYS).reset_index(drop=True)
 
 
@@ -176,7 +196,13 @@ def exclude_protected(distill: pd.DataFrame, holdout: pd.DataFrame,
     return clean.reset_index(drop=True), sorted(forbidden), counts
 
 
-def validate_tile(path: Path, *, training: bool, crop_years: set[int]) -> dict:
+def validate_tile(path: Path, *, training: bool, crop_years: set[int]) -> tuple[dict, list[str]]:
+    """Refuse a tile without complete v2 embeddings, matching years or geometry.
+
+    Returns its EPSG:3006 bbox and, for a training tile, the training-tile
+    checks (TRAINING_TILE_CHECKS) it fails; ``prepare`` applies each check's
+    declared policy. A crop-year mismatch on any other tile refuses.
+    """
     with np.load(path, allow_pickle=False) as tile:
         emb = tile["tessera"]
         if (str(tile.get("tessera_source", "")) != TESSERA_SOURCE
@@ -187,35 +213,91 @@ def validate_tile(path: Path, *, training: bool, crop_years: set[int]) -> dict:
         year = resolve_tile_year(tile)
         if year is None or int(tile.get("tessera_year", -1)) != year:
             raise ValueError("Tessera and spectral years must match exactly")
+        failed = []
         if crop_years and crop_years != {year}:
-            raise ValueError("LUCAS crop year and tile year differ")
+            if not training:
+                raise ValueError("LUCAS crop year and tile year differ")
+            failed.append("crop_year")
         if training and int(tile.get("has_frame_2016", 0)) != 1:
-            raise ValueError("training tile lacks required frame_2016")
+            failed.append("frame_2016")
         bbox = resolve_tile_bbox(name=path.stem, tile=TileConfig(size_px=TILE_SIZE), npz_data=tile)
         if bbox is None:
             raise ValueError("tile lacks geometry for spatial partition validation")
-        return bbox
+        return bbox, failed
 
 
-def verify_spatial_partition(train: list[str], protected: set[str], inventory: dict) -> None:
-    """Reject positive-area footprint overlap, independent of year/name."""
+def training_tile_policies() -> dict[str, str]:
+    """The declared policy per training-tile check: "refuse" or "report"."""
+    declared = json.loads(DECLARATION.read_text())["training_tile_checks"]
+    policies = {check: declared[check]["policy"] for check in TRAINING_TILE_CHECKS}
+    if not set(policies.values()) <= {"refuse", "report"}:
+        raise ValueError(f"unknown training-tile policy in {policies}")
+    return policies
+
+
+def _centers(names: list[str], inventory: dict) -> np.ndarray:
+    return np.asarray([((b["west"] + b["east"]) / 2, (b["south"] + b["north"]) / 2)
+                       for b in (inventory[name]["bbox_3006"] for name in names)], dtype=float)
+
+
+def train_val_overlaps(train: list[str], val: list[str], inventory: dict) -> int:
+    """Training tiles whose footprint overlaps a validation footprint by positive area.
+
+    Reported, not refused: the control's own split has the same overlap.
+    """
     from scipy.spatial import cKDTree
-    names = sorted(protected)
-    def center(name):
-        box = inventory[name]["bbox_3006"]
-        return ((box["west"] + box["east"]) / 2, (box["south"] + box["north"]) / 2)
-    centers = np.asarray([center(name) for name in names])
-    tree = cKDTree(centers)
+    if not train or not val:
+        return 0
     width = TileConfig(size_px=TILE_SIZE).size_m
-    for name in train:
-        point = np.asarray(center(name))
-        candidates = tree.query_ball_point(point, r=width, p=np.inf)
-        if any(np.max(np.abs(point - centers[index])) < width for index in candidates):
-            raise ValueError("training footprint overlaps validation/protected holdout; review the common cohort")
+    val_centers, train_centers = _centers(val, inventory), _centers(train, inventory)
+    candidates = cKDTree(val_centers).query_ball_point(train_centers, r=width, p=np.inf)
+    return int(sum(any(np.max(np.abs(point - val_centers[i])) < width for i in found)
+                   for point, found in zip(train_centers, candidates)))
+
+
+def protected_points_in_training(train: list[str], holdout: pd.DataFrame, inventory: dict) -> int:
+    """Protected crop points inside any training-tile footprint, whatever its name or year."""
+    from scipy.spatial import cKDTree
+    if not train or holdout.empty:
+        return 0
+    gsd = TileConfig(size_px=TILE_SIZE).gsd_m
+    boxes = np.asarray([[b["west"], b["south"], b["east"], b["north"]]
+                        for b in (inventory[name]["bbox_3006"] for name in train)], dtype=float)
+    origins = [inventory[name]["bbox_3006"] for name in holdout.tile_name]
+    points = np.column_stack([
+        np.asarray([b["west"] for b in origins]) + (holdout.col.to_numpy() + 0.5) * gsd,
+        np.asarray([b["north"] for b in origins]) - (holdout.row.to_numpy() + 0.5) * gsd,
+    ])
+    half = float(np.max(boxes[:, 2:] - boxes[:, :2])) / 2
+    candidates = cKDTree((boxes[:, :2] + boxes[:, 2:]) / 2).query_ball_point(points, r=half, p=np.inf)
+    return int(sum(any(boxes[i, 0] <= x <= boxes[i, 2] and boxes[i, 1] <= y <= boxes[i, 3] for i in found)
+                   for (x, y), found in zip(points, candidates)))
+
+
+def control_cohort(data_dir: Path, label_dir: Path) -> dict[str, list[str]]:
+    """The control's loader membership, resolved as UnifiedDataset resolves it for
+    TESSERA: each split file's names, in order, present in the tile root, then
+    the label_dir gate (a tile without a sidecar is dropped). No model keys apply."""
+    if (data_dir / "tiles").exists():
+        raise ValueError("a tiles/ subdirectory would become the loader's tile root; refused")
+    present = {path.name for path in data_dir.glob("*.npz")}
+    cohort = {}
+    for split in ("train", "val"):
+        listed = [line.strip() for line in (data_dir / f"split_{split}.txt").read_text().splitlines()
+                  if line.strip()]
+        if len(listed) != len(set(listed)):
+            raise ValueError(f"split_{split}.txt lists a tile twice")
+        cohort[split] = [name.removesuffix(".npz") for name in listed
+                         if name in present and (label_dir / name).exists()]
+    return cohort
 
 
 def prepare(inputs: dict, out: Path) -> dict:
-    """Bind private source artifacts and emit a create-only preparation bundle."""
+    """Bind private source artifacts and emit a create-only preparation bundle.
+
+    A refusal means stop, never filter: no check here drops a tile or a point
+    to make the inputs pass.
+    """
     if out.exists():
         raise FileExistsError("preparation output exists; never overwrite a bundle")
     if "teacher_checkpoint" in inputs:
@@ -227,11 +309,20 @@ def prepare(inputs: dict, out: Path) -> dict:
     )}
     if records["baseline_checkpoint"].get("sha256") != CONTROL_CHECKPOINT_SHA256:
         raise ValueError("the baseline must be the IM-023 TESSERA control checkpoint")
+    if records["baseline_training_log"].get("sha256") != CONTROL_TRAINING_LOG_SHA256:
+        raise ValueError("the baseline training log must be the control's final training_log.json")
     if (Path(records["baseline_training_log"]["path"]).parent
             != Path(records["baseline_checkpoint"]["path"]).parent):
         raise ValueError("the baseline training log must sit beside its checkpoint")
+    # The control's own roots and its completed R4 distillation, before any read.
+    roots = {key: str(Path(inputs[key]).resolve(strict=True)) for key in CONTROL_ROOTS}
+    for key, control_key in CONTROL_ROOTS.items():
+        if roots[key] != str(Path(retrain.PATHS[control_key]).resolve()):
+            raise ValueError(f"{key} must be the control's {retrain.PATHS[control_key]}")
+    if not (Path(roots["label_dir"]) / "_GATE_OK").is_file():
+        raise ValueError("label_dir has no _GATE_OK: the R4 distillation is not complete")
     captured = {key: capture(record) for key, record in records.items()}
-    baseline_config(captured["baseline_training_log"])
+    baseline_config(captured["baseline_training_log"], records["baseline_checkpoint"]["path"])
     freeze = json.loads(captured["crop_freeze"])
     nfi = json.loads(captured["nfi_freeze"])
     if nfi.get("schema") != "nfi-fieldtruth-freeze-v1" or not nfi.get("holdout", {}).get("observations", 0):
@@ -252,37 +343,40 @@ def prepare(inputs: dict, out: Path) -> dict:
             not isinstance(n, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", n) for n in names
         ):
             raise ValueError("cohort must contain unique safe tile stems in each split")
-    if set(cohort["train"]) & set(cohort["val"]):
-        raise ValueError("train/val tile overlap")
+    # The cohort must be exactly the control's loader membership.
+    data_dir, label_dir = Path(roots["data_dir"]), Path(roots["label_dir"])
+    expected = control_cohort(data_dir, label_dir)
+    for split in ("train", "val"):
+        if set(cohort[split]) != set(expected[split]):
+            raise ValueError(f"cohort {split} is not the control's loader membership")
+    listed_train = {line.strip().removesuffix(".npz")
+                    for line in (data_dir / "split_train.txt").read_text().splitlines() if line.strip()}
+    if set(cohort["val"]) & listed_train:
+        raise ValueError("cohort validation tiles appear in split_train.txt")
     clean, forbidden, counts = exclude_protected(
         frames[INDEX_NAME], frames[VALIDATOR_HOLDOUT_INDEX_NAME], source, cohort["train"],
     )
     train = sorted(set(cohort["train"]) - set(forbidden))
     holdout = join_year(frames[VALIDATOR_HOLDOUT_INDEX_NAME], source)
-    roots = {key: str(Path(inputs[key]).resolve(strict=True))
-             for key in ("data_dir", "label_dir", "frac_dir")}
     # The control's class weights: <data_dir>/class_stats.json, or uniform if absent.
-    stats_path = Path(roots["data_dir"]) / "class_stats.json"
+    stats_path = data_dir / "class_stats.json"
     class_stats = identity(stats_path) if stats_path.is_file() else None
     # The control's split ledger, which R5's loader reads as the control's did.
-    split_files = {}
-    for split in ("train", "val"):
-        path = Path(roots["data_dir"]) / f"split_{split}.txt"
-        split_files[split] = identity(path)
-        listed = {line.strip().removesuffix(".npz") for line in path.read_text().splitlines()}
-        if not set(cohort[split]) - set(forbidden if split == "train" else ()) <= listed:
-            raise ValueError(f"cohort {split} tiles are missing from the data root's split_{split}.txt")
+    split_files = {split: identity(data_dir / f"split_{split}.txt") for split in ("train", "val")}
     student_names = set(train) | set(cohort["val"])
     all_names = student_names | set(holdout.tile_name)
     crop_years = source[source.unified_class.isin(CROP_CLASSES)].groupby("tile_name").Year.agg(set).to_dict()
     inventory = {}
+    failed_tiles = {check: [] for check in TRAINING_TILE_CHECKS}
     for name in sorted(all_names):
-        path = Path(roots["data_dir"]) / f"{name}.npz"
+        path = data_dir / f"{name}.npz"
         years = crop_years.get(name, set())
         before = identity(path)
-        bbox = validate_tile(path, training=name in train, crop_years=years)
+        bbox, failed = validate_tile(path, training=name in train, crop_years=years)
         if identity(path) != before:
             raise ValueError("tile changed during preparation")
+        for check in failed:
+            failed_tiles[check].append(name)
         entry = {"tile": before, "bbox_3006": bbox}
         if name in student_names:
             for kind, root in (("label", "label_dir"), ("fraction", "frac_dir")):
@@ -290,9 +384,19 @@ def prepare(inputs: dict, out: Path) -> dict:
             with np.load(io.BytesIO(capture(entry["fraction"])), allow_pickle=False) as fractions:
                 validate_fraction_sidecar(fractions, TILE_SIZE, TILE_SIZE)
         inventory[name] = entry
-    verify_spatial_partition(train, set(cohort["val"]) | set(holdout.tile_name), inventory)
+    policies = training_tile_policies()
+    refused = {check: len(tiles) for check, tiles in failed_tiles.items()
+               if tiles and policies[check] == "refuse"}
+    if refused:
+        raise ValueError(f"training tiles fail {refused} under policy 'refuse'")
+    inside = protected_points_in_training(train, holdout, inventory)
+    if inside:
+        raise ValueError(f"{inside} protected crop points lie inside training-tile footprints")
+    counts |= {"control_cohort": {split: len(expected[split]) for split in ("train", "val")},
+               "train_val_footprint_overlaps": train_val_overlaps(train, sorted(cohort["val"]), inventory),
+               "protected_points_in_training_footprints": inside}
     for frame in (clean, holdout):
-        frame["tile_path"] = frame.tile_name.map(lambda name: str(Path(roots["data_dir"]) / f"{name}.npz"))
+        frame["tile_path"] = frame.tile_name.map(lambda name: str(data_dir / f"{name}.npz"))
     out.mkdir(parents=True, exist_ok=False)
     clean.to_parquet(out / "train.parquet", index=False)
     holdout.to_parquet(out / "holdout.parquet", index=False)
@@ -304,6 +408,10 @@ def prepare(inputs: dict, out: Path) -> dict:
         "splits": {"train": train, "val": sorted(cohort["val"])}, "forbidden_tiles": forbidden,
         "inventory": inventory, "counts": counts, "class_stats": class_stats,
         "split_files": split_files,
+        # Reported checks keep their tiles in training, as the control trained on them.
+        "training_tile_checks": {"policies": policies,
+                                 "failed": {check: len(tiles) for check, tiles in failed_tiles.items()},
+                                 "tiles": failed_tiles, "declaration": identity(DECLARATION)},
         # One bound artifact, two roles: crop-head teacher and comparison baseline.
         "roles": {"teacher": records["baseline_checkpoint"], "baseline": records["baseline_checkpoint"]},
         "arms": {BASELINE_ARM: "IM-023 TESSERA control checkpoint; evaluated, not retrained",
@@ -324,7 +432,9 @@ def load_bundle(path: Path, expected_sha256: str) -> dict:
         capture(record)
     for record in bundle["indices"].values():
         capture(record)
-    if bundle["class_stats"] is not None and identity(Path(bundle["class_stats"]["path"])) != bundle["class_stats"]:
+    stats_path = Path(bundle["roots"]["data_dir"]) / "class_stats.json"
+    if (bundle["class_stats"] is None) == stats_path.exists() or (
+            bundle["class_stats"] is not None and identity(stats_path) != bundle["class_stats"]):
         raise ValueError("class statistics changed after preparation")
     for record in bundle["split_files"].values():
         if identity(Path(record["path"])) != record:
@@ -413,8 +523,8 @@ def produce(bundle: dict, out: Path, device: str, *, runtime: dict | None = None
         expected_checkpoint_size=Path(checkpoint["path"]).stat().st_size,
         expected_checkpoint_sha256=checkpoint["sha256"], return_checkpoint_config=True,
     )
-    if size != IMAGE_SIZE or not config.get("enabled_aux_names"):
-        raise ValueError("teacher must declare its 504 grid and ordered aux channels")
+    if size != IMAGE_SIZE or tuple(config.get("enabled_aux_names") or ()) != AUX_CHANNEL_NAMES:
+        raise ValueError("the teacher must declare the pilot grid and the control's ordered aux channels")
     store = register_preclassifier_hook(model)
     if store["n_features"] != 128:
         store["handle"].remove()
@@ -491,6 +601,16 @@ def compare(control: dict, r5: dict) -> dict:
             raise ValueError("wrong arm, training mode, embedding source, or metric version")
     if control.get("checkpoint", {}).get("sha256") != CONTROL_CHECKPOINT_SHA256:
         raise ValueError("baseline is not the IM-023 TESSERA control checkpoint")
+    if control.get("device") != DEVICE or r5.get("device") != DEVICE:
+        raise ValueError(f"both evaluations must run on {DEVICE}")
+    trained = r5.get("training_manifest", {})
+    manifest = trained.get("manifest", {})
+    if (trained.get("canonical_sha256") != digest(json_bytes(manifest))
+            or manifest.get("state") != "training_complete" or manifest.get("problems") != []
+            or not set(manifest.get("recipe_differences", ["?"])) <= RECIPE_DIFFERENCES
+            or manifest.get("checkpoint") != r5.get("checkpoint")
+            or r5["checkpoint"].get("sha256") == CONTROL_CHECKPOINT_SHA256):
+        raise ValueError("R5's evaluation does not carry a clean completed training of its own checkpoint")
     for field in EVALUATION_IDENTITY_FIELDS:
         value = control.get(field)
         if not isinstance(value, str) or not SHA.fullmatch(value) or value != r5.get(field):

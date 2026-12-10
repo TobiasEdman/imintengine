@@ -26,12 +26,14 @@ IMAGES = {
                             "dockerfile": "docker/ladder-crop-distill/Dockerfile",
                             "platforms": "linux/amd64"},
 }
-# A change to how images are selected or built affects every image.
+# The R5 pilot's runtime: its entrypoints, declaration and the control's training path.
 R5_SOURCE_PATHS = {
     "scripts/r5_tessera_pilot.py", "scripts/run_r5_tessera.py",
     "config/r5_tessera_pilot.json", "imint/training/unified_dataset.py",
+    "scripts/im023_retrain.py", "scripts/train_unified.py", "imint/training/trainer.py",
 }
 
+# A change to how images are selected or built affects every image.
 BUILD_LOGIC = (".github/workflows/build-pipeline-images.yml",
                ".github/scripts/select_pipeline_images.py")
 
