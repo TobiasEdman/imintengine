@@ -153,12 +153,17 @@ let the inputs pass. The guards in `prepare`:
   present in the tile root, then the label-dir gate. A `tiles/` subdirectory,
   which would become the loader's tile root, is refused. So is a split file
   that lists a tile twice, and a validation tile listed in `split_train.txt`.
-  The bundle records both counts, to compare with the control pod's
-  `Train: N tiles, Val: M tiles` line.
+- The number of training tiles must lie in 7049–7055, the range the
+  control's pinned training log admits. Its epoch-1 learning rate,
+  6.659108087679517e-05, is the decoder's 1e-4 ramped over warmup:
+  1e-4 · ⌊N/8⌋ / int(30 · ⌈N/8⌉ · 0.05) with `drop_last=True` and one
+  sampled tile per training tile. That equals 881/1323 only for these N.
+  The validation count leaves no trace in the log and cannot be recovered.
+  The bundle records both counts.
 - A protected crop point inside any training-tile footprint, whatever the
-  tile's name or year, refuses. Overlap between training and validation
-  footprints is reported as a count, not refused: the control's split has
-  the same.
+  tile's name or year, refuses. If it fires, Tobias decides what happens.
+  Overlap between training and validation footprints is reported as a
+  count, not refused: the control's split has the same.
 - Two checks on training tiles are counted, each under its declared policy
   (`training_tile_checks`).
   - **`frame_2016`: report** (Tobias, 2026-12-10). Training tiles without the
@@ -167,10 +172,11 @@ let the inputs pass. The guards in `prepare`:
     exception to the repo rule that training tiles must carry `frame_2016`:
     R5 reproduces the control's cohort.
   - **`crop_year`: refuse.** It is not a property of the control's cohort,
-    since the control reads no LUCAS. It guards R5's crop-head truth, the
-    LUCAS crop points on R5's training tiles, which must match the tile year
-    (no year fallback for crops). A crop-year mismatch on a validation or
-    holdout tile always refuses.
+    since the control reads no LUCAS. It guards the truth R5 uses, which must
+    match the tile year (no year fallback for crops): the clean head-training
+    rows on a training tile. On an evaluation tile the protected rows'
+    year must match too, and a mismatch always refuses.
+
 The old all-backbone crop split is not rebuilt: its immutable point identities
 are reused, while a new inventory records the promoted embedding bytes.
 
@@ -195,11 +201,13 @@ JSON fields. Every artifact record contains `path` and a reviewed full
 
 The cohort is the control's resolved membership: the tiles its loader
 admitted from the data root's split files and the R4 label sidecars.
-`prepare` refuses any other cohort. The control did not log its tiles, so
-compare the bundle's recorded counts with the control pod's
-`Train: N tiles, Val: M tiles` line. If they differ or cannot be confirmed,
-stop and report rather than substitute a reconstruction: the control is not
-retrained, so the validation tiles must be tiles it did not train on. All indices, inventories and per-tile outputs
+`prepare` refuses any other cohort, and a training count outside the
+range the control's training log admits (above). The control did not log
+its tiles and its pod is gone, so that range is the only check against the
+control's actual run; the validation count cannot be checked. If the range
+check fails, stop and report rather than substitute a reconstruction: the
+control is not retrained, so the validation tiles must be tiles it did not
+train on. All indices, inventories and per-tile outputs
 remain on private storage. Commit no real IDs, coordinates, tile names or
 results to the public repository.
 
@@ -237,10 +245,12 @@ device is part of the evaluation identity.
 arguments as described above, into `r5_student_probe` and `r5_student`. They
 refuse to start if an `IMINT_*` variable would override the arguments. They
 also refuse if the training code differs from the control's: the declaration
-records the sha256 of every file under `scripts/train_unified.py`,
-`scripts/im023_retrain.py`, `imint/training`, `imint/fm`, `imint/metrics.py`
-and `imint/schema` at `59bd048`. The image smoke checks the same and loads
-`train_unified.py` and the trainer. The loader drops a listed tile it cannot find or
+records the sha256 at `59bd048` of every file under `imint/training`,
+`imint/fm` and `imint/schema`, and of every repo module that
+`train_unified.py`, `im023_retrain.py` and the trainer import. `produce`
+checks the same before it starts. The image smoke loads `train_unified.py`
+and the trainer but does not check the pin: the image is shared and must
+not be frozen to the control's training code. The loader drops a listed tile it cannot find or
 that has no label sidecar, so the runner requires the train and validation
 counts it reports to equal the bundle's. Each training report retains the canonical producer
 manifest, the exact arguments, the resolved cohort counts and the recipe

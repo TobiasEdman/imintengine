@@ -58,7 +58,8 @@ AUX_CHANNEL_NAMES = ("height", "volume", "basal_area", "diameter", "dem", "vpp_s
 TRAINING_TILE_CHECKS = ("frame_2016", "crop_year")
 # Student config fields that may differ from the control's.
 RECIPE_DIFFERENCES = frozenset({"checkpoint_dir"})
-DECLARATION = Path(__file__).resolve().parents[1] / "config/r5_tessera_pilot.json"
+SOURCE_ROOT = Path(__file__).resolve().parents[1]
+DECLARATION = SOURCE_ROOT / "config/r5_tessera_pilot.json"
 BASELINE_ARM = "im023_control"
 TREATMENT_ARM = "r5"
 # What the two evaluation records must share. Training is not compared here:
@@ -226,6 +227,31 @@ def validate_tile(path: Path, *, training: bool, crop_years: set[int]) -> tuple[
         return bbox, failed
 
 
+def verify_control_source(root: Path = SOURCE_ROOT) -> None:
+    """Refuse unless the training code is byte for byte the control's (59bd048).
+
+    The declaration records every file under the training paths; an added,
+    missing or changed file refuses.
+    """
+    source = json.loads(DECLARATION.read_text())["control_source"]
+    files = source["files"]
+    for relative, sha256 in files.items():
+        path = root / relative
+        if not path.is_file() or identity(path)["sha256"] != sha256:
+            raise ValueError(f"{relative} differs from the control's source {source['git_sha']}")
+    for directory in source["directories"]:
+        present = {path.relative_to(root).as_posix() for path in (root / directory).rglob("*")
+                   if path.is_file() and "__pycache__" not in path.parts and not path.name.startswith(".")}
+        if present != {name for name in files if name.startswith(directory + "/")}:
+            raise ValueError(f"{directory} holds other files than the control's source")
+
+
+def control_train_tile_range() -> tuple[int, int]:
+    """The control's training-tile count, bounded by its pinned training log (see the declaration)."""
+    low, high = json.loads(DECLARATION.read_text())["control_cohort"]["train_tiles"]
+    return low, high
+
+
 def training_tile_policies() -> dict[str, str]:
     """The declared policy per training-tile check: "refuse" or "report"."""
     declared = json.loads(DECLARATION.read_text())["training_tile_checks"]
@@ -349,6 +375,10 @@ def prepare(inputs: dict, out: Path) -> dict:
     for split in ("train", "val"):
         if set(cohort[split]) != set(expected[split]):
             raise ValueError(f"cohort {split} is not the control's loader membership")
+    low, high = control_train_tile_range()
+    if not low <= len(expected["train"]) <= high:
+        raise ValueError(f"{len(expected['train'])} training tiles; the control's training log "
+                         f"admits {low}..{high}")
     listed_train = {line.strip().removesuffix(".npz")
                     for line in (data_dir / "split_train.txt").read_text().splitlines() if line.strip()}
     if set(cohort["val"]) & listed_train:
@@ -365,12 +395,15 @@ def prepare(inputs: dict, out: Path) -> dict:
     split_files = {split: identity(data_dir / f"split_{split}.txt") for split in ("train", "val")}
     student_names = set(train) | set(cohort["val"])
     all_names = student_names | set(holdout.tile_name)
-    crop_years = source[source.unified_class.isin(CROP_CLASSES)].groupby("tile_name").Year.agg(set).to_dict()
+    # Year checks guard the truth R5 uses: the head's clean rows on training
+    # tiles and the protected rows on evaluation tiles.
+    head_years = clean.groupby("tile_name").Year.agg(set).to_dict()
+    truth_years = holdout.groupby("tile_name").Year.agg(set).to_dict()
     inventory = {}
     failed_tiles = {check: [] for check in TRAINING_TILE_CHECKS}
     for name in sorted(all_names):
         path = data_dir / f"{name}.npz"
-        years = crop_years.get(name, set())
+        years = (head_years if name in train else truth_years).get(name, set())
         before = identity(path)
         bbox, failed = validate_tile(path, training=name in train, crop_years=years)
         if identity(path) != before:
@@ -510,6 +543,7 @@ def produce(bundle: dict, out: Path, device: str, *, runtime: dict | None = None
     crop-treated training sidecars plus copies of the control's validation labels."""
     if out.exists():
         raise FileExistsError("production output exists; use a fresh private directory")
+    verify_control_source()
     import torch
     from distill_forest_labels import _load_inference_comparison, _upsample_feat_to, head_predict_dense
     from extract_plot_features import extract_feature_records, register_preclassifier_hook
@@ -666,7 +700,7 @@ def main() -> None:
     prod.add_argument("--bundle", type=Path, required=True)
     prod.add_argument("--bundle-sha256", required=True)
     prod.add_argument("--out", type=Path, required=True)
-    prod.add_argument("--device", choices=("cpu", "cuda"), required=True)
+    prod.add_argument("--device", choices=("cuda",), required=True)
     prod.add_argument("--runtime-manifest", type=Path, required=True)
     prod.add_argument("--source-git-sha", required=True)
     prod.add_argument("--image", required=True)

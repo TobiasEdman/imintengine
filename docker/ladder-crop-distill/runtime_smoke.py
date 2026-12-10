@@ -221,10 +221,11 @@ def smoke_model() -> None:
             == r5_tessera_pilot.CONTROL_CHECKPOINT_SHA256)
     assert run_r5_tessera.CONTROL_VARIANT == "control"
     # R5 trains through the control's entrypoint in this environment: load it
-    # and the trainer so a missing training dependency fails the build.
+    # and the trainer so a missing training dependency fails the build. The
+    # source pin is checked where R5 runs (train_arm, produce), not here: this
+    # image is shared and must not be frozen to the control's training code.
     _load_script(source_root / "scripts/train_unified.py")
     import imint.training.trainer  # noqa: F401
-    run_r5_tessera.verify_control_source(source_root)
 
     smoke_nmd_sampler()
     smoke_checkpoint_metadata()

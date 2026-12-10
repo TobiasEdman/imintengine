@@ -153,6 +153,7 @@ def prepared(tmp_path, monkeypatch):
     monkeypatch.setattr(pilot, "TILE_SIZE", 64)
     monkeypatch.setattr(pilot, "IMAGE_SIZE", 56)
     monkeypatch.setattr(pilot, "DEVICE", "cpu")
+    monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (2, 2))
     train, hold, source = population()
     roots = {key: tmp_path / key for key in ("data_dir", "label_dir", "frac_dir")}
     for root in roots.values():
@@ -325,7 +326,7 @@ def write_cohort(tmp_path: Path, name: str, train: list[str], val: list[str]) ->
     ("tiles_subdirectory", "tiles/ subdirectory"),
     ("duplicate", "lists a tile twice"),
 ])
-def test_cohort_must_be_the_controls_loader_membership(prepared, tmp_path, change, message):
+def test_cohort_must_be_the_controls_loader_membership(prepared, tmp_path, monkeypatch, change, message):
     inputs, _, _ = prepared
     data, labels = Path(inputs["data_dir"]), Path(inputs["label_dir"])
     cohort = None
@@ -339,6 +340,7 @@ def test_cohort_must_be_the_controls_loader_membership(prepared, tmp_path, chang
         (data / "split_train.txt").write_text("synthetic_train.npz\nsynthetic_hold.npz\nsynthetic_val.npz\n")
         cohort = write_cohort(tmp_path, change, ["synthetic_train", "synthetic_hold", "synthetic_val"],
                               ["synthetic_val"])
+        monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (3, 3))  # past the count check
     elif change == "tiles_subdirectory":
         (data / "tiles").mkdir()
     else:
@@ -346,6 +348,36 @@ def test_cohort_must_be_the_controls_loader_membership(prepared, tmp_path, chang
     with pytest.raises(ValueError, match=message):
         reprepare(inputs, tmp_path, "refused", **({"cohort": cohort} if cohort else {}))
     assert not (tmp_path / "refused").exists()
+
+
+def test_training_count_must_lie_in_the_range_the_control_log_admits(prepared, tmp_path, monkeypatch):
+    inputs, _, _ = prepared
+    monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (3, 5))
+    with pytest.raises(ValueError, match="2 training tiles; the control's training log admits 3..5"):
+        reprepare(inputs, tmp_path, "refused")
+    assert not (tmp_path / "refused").exists()
+
+
+def test_control_train_tile_range_is_derived_from_the_trainer_and_the_pinned_log():
+    """Recompute the declared range with the trainer's own warmup formula."""
+    import math
+    from imint.training.config import TrainingConfig
+    declared = json.loads((ROOT / "config/r5_tessera_pilot.json").read_text())["control_cohort"]
+    assert pilot.control_train_tile_range() == tuple(declared["train_tiles"]) == (7049, 7055)
+    trainer = (ROOT / "imint/training/trainer.py").read_text()
+    # The trainer's formula, loader and logged group, as the derivation reads them.
+    assert "total_steps = cfg.epochs * math.ceil(len(train_dataset) / cfg.batch_size)" in trainer
+    assert "warmup_steps = int(total_steps * cfg.warmup_fraction)" in trainer
+    assert "lr_scale = (step + 1) / warmup_steps" in trainer
+    assert "drop_last=True" in trainer and 'lr_now = optimizer.param_groups[0]["lr"]' in trainer
+    assert '{"params": decoder_params, "lr": cfg.lr}' in trainer
+    assert "num_samples=len(weights)" in (ROOT / "imint/training/dataset.py").read_text()
+    lr, epochs, batch = 1e-4, 30, 8
+    warmup = TrainingConfig().warmup_fraction
+    logged = 6.659108087679517e-05  # epoch 1 in the pinned control log
+    admitted = [n for n in range(1, 20000)
+                if lr * ((n // batch) / int(epochs * math.ceil(n / batch) * warmup)) == logged]
+    assert (min(admitted), max(admitted)) == (7049, 7055) and len(admitted) == 7
 
 
 def test_protected_point_inside_a_training_footprint_refuses(prepared, tmp_path):
@@ -386,6 +418,19 @@ def test_missing_frame_2016_is_reported_not_refused(prepared, tmp_path):
     assert checks["failed"] == {"frame_2016": 1, "crop_year": 0}
     assert checks["tiles"]["frame_2016"] == ["synthetic_train"]
     assert manifest["splits"]["train"] == ["synthetic_train"]  # counted, never filtered
+
+
+def test_crop_year_checks_only_the_truth_r5_uses(prepared, tmp_path):
+    """A source-index point of another year on a training tile, outside the
+    head's clean rows, is not R5's truth and does not refuse."""
+    inputs, _, _ = prepared
+    source = pd.read_parquet(inputs["source_index"]["path"])
+    extra = pd.DataFrame([dict(tile_name="synthetic_train", point_id=500, row=30, col=30,
+                               unified_class=11, Year=2021)])
+    path = tmp_path / "source_extra.parquet"
+    pd.concat([source, extra], ignore_index=True).to_parquet(path, index=False)
+    manifest = reprepare(inputs, tmp_path, "narrow", source_index=pilot.identity(path))
+    assert manifest["training_tile_checks"]["failed"]["crop_year"] == 0
 
 
 def test_crop_year_mismatch_on_a_training_tile_refuses(prepared, tmp_path, monkeypatch):
@@ -659,6 +704,7 @@ def test_experiment_declaration_matches_executable_contract():
     assert tuple(student["aux_channel_names"]) == pilot.AUX_CHANNEL_NAMES == EXPECTED_R4_AUX
     assert pilot.training_tile_policies() == {"frame_2016": "report", "crop_year": "refuse"}
     assert "2026-12-10" in declaration["training_tile_checks"]["frame_2016"]["decision"]
+    assert "R5-piloten" in (ROOT / "CLAUDE.md").read_text()  # the repo rule points at the exception
     # The control is the teacher too (Tobias 2026-12-10); R4 is neither.
     assert "teacher" in baseline["role"] and "comparison.baseline_checkpoint" in declaration["head"]["teacher"]
     assert R4_SHA256 not in json.dumps(declaration)
@@ -694,8 +740,12 @@ def test_training_code_is_the_controls_source():
     source = json.loads((ROOT / "config/r5_tessera_pilot.json").read_text())["control_source"]
     assert source["git_sha"] == "59bd048e71fd4fa1653ee7f477f21e33084a093c"
     assert {"scripts/train_unified.py", "scripts/im023_retrain.py", "imint/metrics.py",
-            "imint/training/trainer.py", "imint/training/unified_dataset.py"} <= set(source["files"])
-    runner.verify_control_source()  # this source tree is the control's training code
+            "imint/training/trainer.py", "imint/training/unified_dataset.py", "imint/__init__.py",
+            "imint/config/env.py", "imint/fetch.py", "imint/tile_grid.py", "imint/utils.py",
+            "imint/job.py", "imint/analyzers/__init__.py", "imint/analyzers/base.py",
+            "imint/analyzers/nmd.py"} <= set(source["files"])
+    assert runner.verify_control_source is pilot.verify_control_source
+    pilot.verify_control_source()  # this source tree is the control's training code
 
 
 def test_changed_or_added_training_code_is_refused(tmp_path):
@@ -792,6 +842,39 @@ def test_train_needs_a_probe_manifest_and_probe_takes_none(prepared, tmp_path):
             runner.train_arm(bundle, {}, tmp_path / "run", device="cpu", probe=probe,
                              bundle_sha256="0" * 64, runtime={}, probe_manifest=manifest)
     assert not (tmp_path / "run").exists()
+
+
+def test_train_arm_and_produce_refuse_drifted_training_code(prepared, tmp_path, monkeypatch):
+    from scripts import run_r5_tessera as runner
+    _, _, bundle = prepared
+
+    def drifted(*_args, **_kwargs):
+        raise ValueError("imint/training/trainer.py differs from the control's source")
+    # train_arm looks the check up in its own module; patch the function there.
+    monkeypatch.setattr(runner, "verify_control_source", drifted)
+    with pytest.raises(ValueError, match="differs from the control's source"):
+        runner.train_arm(bundle, {}, tmp_path / "probe", device="cpu", probe=True,
+                         bundle_sha256="0" * 64, runtime={})
+    monkeypatch.setattr(pilot, "verify_control_source", drifted)
+    with pytest.raises(ValueError, match="differs from the control's source"):
+        pilot.produce(bundle, tmp_path / "produced", "cpu")
+    assert not (tmp_path / "probe").exists() and not (tmp_path / "produced").exists()
+
+
+def test_train_refuses_an_incomplete_probe_before_creating_its_output(prepared, tmp_path):
+    from scripts import run_r5_tessera as runner
+    _, out, bundle = prepared
+    bundle_sha = pilot.identity(out / "manifest.json")["sha256"]
+    runtime = {"image": "synthetic-cpu-fixture", "source_git_sha": "test-only"}
+    produced = pilot.produce(bundle, tmp_path / "produced", "cpu", runtime=runtime, bundle_sha256=bundle_sha)
+    refused_probe = {"schema": pilot.SCHEMA, "mode": "probe", "state": "refused", "problems": ["x"],
+                     "bundle_sha256": bundle_sha, "runtime": runtime,
+                     "production": {"canonical_sha256": pilot.digest(pilot.json_bytes(produced))},
+                     "train_unified_args": []}
+    with pytest.raises(ValueError, match="probe_complete manifest"):
+        runner.train_arm(bundle, produced, tmp_path / "train", device="cpu", probe=False,
+                         bundle_sha256=bundle_sha, runtime=runtime, probe_manifest=refused_probe)
+    assert not (tmp_path / "train").exists()
 
 
 def test_production_checks_validation_bytes_and_runtime(prepared, tmp_path):
@@ -920,14 +1003,15 @@ def test_baseline_must_be_the_bound_control(prepared, tmp_path, monkeypatch):
     (["train", "--artifact", "x.json", "--artifact-sha256", "a" * 64], "probe-manifest"),
     (["probe", "--artifact", "x.json", "--artifact-sha256", "a" * 64,
       "--probe-manifest", "p.json", "--probe-manifest-sha256", "a" * 64], "probe-manifest"),
-    (["probe", "--artifact", "x.json", "--artifact-sha256", "a" * 64], "--device must be cuda"),
+    (["probe", "--artifact", "x.json", "--artifact-sha256", "a" * 64, "--device", "cpu"],
+     "invalid choice: 'cpu'"),
 ])
 def test_cli_binds_artifacts_per_stage(argv, message, monkeypatch, capsys):
     """Refused at argument parsing, before any runtime, bundle or model is read."""
     from scripts import run_r5_tessera as runner
     common = ["--bundle", "b.json", "--bundle-sha256", "a" * 64, "--runtime-manifest", "r.json",
-              "--source-git-sha", "0" * 40, "--image", "img", "--device", "cpu", "--out", "o"]
-    monkeypatch.setattr("sys.argv", ["run_r5_tessera.py", *argv, *common])
+              "--source-git-sha", "0" * 40, "--image", "img", "--device", "cuda", "--out", "o"]
+    monkeypatch.setattr("sys.argv", ["run_r5_tessera.py", *common, *argv])
     with pytest.raises(SystemExit) as exc:
         runner.main()
     assert exc.value.code == 2 and message in capsys.readouterr().err
@@ -949,6 +1033,7 @@ def test_runtime_archive_and_ci_include_r5_payload():
     assert "from scripts import r5_tessera_pilot, run_r5_tessera" in smoke
     assert '_load_script(source_root / "scripts/train_unified.py")' in smoke
     assert "import imint.training.trainer" in smoke
+    assert "verify_control_source" not in smoke  # the shared image is not frozen to 59bd048
     workflow = (ROOT / ".github/workflows/build-pipeline-images.yml").read_text()
     assert "cancel-in-progress: ${{ github.event_name != 'push' }}" in workflow
 

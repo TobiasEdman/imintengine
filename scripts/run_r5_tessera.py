@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from scripts import r5_tessera_pilot as pilot
+from scripts.r5_tessera_pilot import verify_control_source
 import im023_retrain as retrain
 
 # The control's run (k8s/im023/train-tessera-control-job.yaml).
@@ -48,7 +49,6 @@ STUDENT_RUN = {"probe": "r5_student_probe", "train": "r5_student"}
 IMINT_OVERRIDES = ("IMINT_BATCH_SIZE", "IMINT_NUM_WORKERS", "IMINT_EPOCHS",
                    "IMINT_DEVICE", "IMINT_DATA_DIR")
 _COHORT_LINE = re.compile(r"Train: (\d+) tiles, Val: (\d+) tiles")
-SOURCE_ROOT = Path(__file__).resolve().parents[1]
 
 
 def declaration_identity() -> dict:
@@ -63,25 +63,6 @@ def flags(tokens: Sequence[str]) -> dict[str, str | None]:
         out[tokens[i]] = value
         i += 1 if value is None else 2
     return out
-
-
-def verify_control_source(root: Path = SOURCE_ROOT) -> None:
-    """Refuse unless the training code is byte for byte the control's (59bd048).
-
-    The declaration records every file under the training paths; an added,
-    missing or changed file refuses.
-    """
-    source = json.loads(pilot.DECLARATION.read_text())["control_source"]
-    files = source["files"]
-    for relative, sha256 in files.items():
-        path = root / relative
-        if not path.is_file() or pilot.identity(path)["sha256"] != sha256:
-            raise ValueError(f"{relative} differs from the control's source {source['git_sha']}")
-    for directory in source["directories"]:
-        present = {path.relative_to(root).as_posix() for path in (root / directory).rglob("*")
-                   if path.is_file() and "__pycache__" not in path.parts and not path.name.startswith(".")}
-        if present != {name for name in files if name.startswith(directory + "/")}:
-            raise ValueError(f"{directory} holds other files than the control's source")
 
 
 def student_args(roots: dict, label_dir: Path, checkpoint_dir: Path, *, epochs: int) -> list[str]:
@@ -378,7 +359,7 @@ def main() -> None:
     parser.add_argument("--runtime-manifest", type=Path, required=True)
     parser.add_argument("--source-git-sha", required=True)
     parser.add_argument("--image", required=True)
-    parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
+    parser.add_argument("--device", choices=("cuda",), required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.stage == "evaluate-control":
@@ -391,8 +372,6 @@ def main() -> None:
         parser.error("train requires --probe-manifest and --probe-manifest-sha256")
     if args.stage != "train" and has_probe:
         parser.error(f"{args.stage} takes no --probe-manifest")
-    if args.device != pilot.DEVICE:
-        parser.error(f"--device must be {pilot.DEVICE}")
     runtime = pilot.production_runtime(args.runtime_manifest, args.source_git_sha, args.image)
     bundle = pilot.load_bundle(args.bundle, args.bundle_sha256)
     if args.stage == "evaluate-control":

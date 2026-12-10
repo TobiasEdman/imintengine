@@ -119,7 +119,7 @@
   ],
   "queue_integration": "none",
   "refusals": "a refusal means stop, never filter: no guard drops a tile or a point to let the inputs pass",
-  "holdout_protection": "refuse if any protected crop point lies inside a training-tile footprint, whatever its name or year",
+  "holdout_protection": "refuse if any protected crop point lies inside a training-tile footprint, whatever its name or year; Tobias decides what happens if it fires",
   "train_val_footprint_overlap": "reported as a count, not refused: the control's split has the same",
   "training_tile_checks": {
     "frame_2016": {
@@ -128,17 +128,25 @@
     },
     "crop_year": {
       "policy": "refuse",
-      "reason": "not a property of the control's cohort: the control reads no LUCAS. It guards R5's crop-head truth, the LUCAS crop points on R5's training tiles, which must match the tile year (no year fallback for crops)."
+      "reason": "not a property of the control's cohort: the control reads no LUCAS. It guards the truth R5 uses, which must match the tile year (no year fallback for crops): the clean head-training rows on R5's training tiles; on evaluation tiles the protected rows always refuse."
     }
   },
   "control_source": {
     "git_sha": "59bd048e71fd4fa1653ee7f477f21e33084a093c",
+    "derivation": "every repo file in sys.modules after importing scripts/train_unified.py, scripts/im023_retrain.py and imint.training.trainer, plus every file under the directories",
     "directories": [
       "imint/training",
       "imint/fm",
       "imint/schema"
     ],
     "files": {
+      "imint/__init__.py": "c1476ce2a3bfced6671f08072f4e8b98999d31d59a84d7d61af44729a13ced4d",
+      "imint/analyzers/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "imint/analyzers/base.py": "1d25d74e53b47536c1e951a84132ed00c2fc292fc8cede0afbd64fd424a45230",
+      "imint/analyzers/nmd.py": "78e255afe1c8a6b960a00ba574878bc5cb5d8c176ae04bf25c3d8c2eda534ffe",
+      "imint/config/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "imint/config/env.py": "7310efe9f536c1615ace658bf049b4b50b4113ae709070323faa8e7e6945b25c",
+      "imint/fetch.py": "bd254aa6fa981fd72f6bd5eb2ff93b21910bb846bde3d49e75ec4657172e8822",
       "imint/fm/__init__.py": "d4e92a96cdda176ef2fde82e766ebc74e0d9e973e8145b8ef6dd0659c4e41f89",
       "imint/fm/ai2_vessels_s1/LICENSE.md": "50f4e6f0eaf2c128edb588e29561d8f63d6bc7ad299f6f4665bbf04924283f79",
       "imint/fm/clay.py": "e79d77845df1e9e4608459690281cabcb7531dbfb71f340ec22974b9bfd798b0",
@@ -171,6 +179,7 @@
       "imint/fm/terratorch_loader.py": "8ac1e208592ac61635fd221cac214339d7563efa0b6832c9ec8c47b07f564651",
       "imint/fm/tessera_seg.py": "076ada62d0603bd1fc3fd6d1f5afb64cd95bce7173c397854b4f63ce91e1f589",
       "imint/fm/upernet.py": "631f61ba9749a32e8200f0658c3fa15ab610a065dd362696b7d8c807f35725aa",
+      "imint/job.py": "cc84c803bf531ff34f3d2a7e8d81b219797cec53b2921eeeb869224bcc4ab4d7",
       "imint/metrics.py": "800e1653501abfd29db4143e945569571c94ca0445ac00fb67d91b813e2b63e5",
       "imint/schema/AGENTS.md": "ee2de30c79d140a9427517d7a5991d1c7148f8796a05bc455e9014b4c10a5fd7",
       "imint/schema/__init__.py": "446cc3113473713559a1d3ac2db39d45afdcac4840688c0f991f74ee1f9242c1",
@@ -178,6 +187,7 @@
       "imint/schema/crop_schema.py": "2cb664bd73dac1d98167006f26052e25d2fdf07ba4fa69232cb18bf1eacf1214",
       "imint/schema/nmd2023.py": "8386c29323d3c7df4b6a065934c3f6fc744d8e5c2ae2c5e9b8f72bc9ef6ba8c1",
       "imint/schema/unified_schema.py": "6707015a979e9fcbacc48131a9ae497ad512202c065e5c11b0403c9ea691501e",
+      "imint/tile_grid.py": "f9b6ed9c941b1390b643d8274f92fd83aba78526afd279ebce189b74341e56b7",
       "imint/training/AGENTS.md": "62814c395088fedb9a1225553b0f70f85318cc840d1af4722b42e8afc39bc0ab",
       "imint/training/__init__.py": "fc42868bd2109347dccea7bb8c22cd41224f6f6d119cf7a99a7ec246f5681905",
       "imint/training/aux_alignment_qc.py": "10343ed09d542e3c25cf96d9677b3b04ddeb41febd04a68a4661d298d3dc1d99",
@@ -219,8 +229,18 @@
       "imint/training/trainer.py": "3deca037fa241c0b89e1ab5fa6002e2601e0177cf95afefea57b34b6bce11728",
       "imint/training/unified_dataset.py": "00ab1ad35c7f525dd8a657d2647cace7588ff953ae845d6f9bfeced5505d34a3",
       "imint/training/vpp_windows.py": "5dfedab319dc149819c4314ebc8738285b8f7bfdec3cb83efbd0657d5254fc87",
+      "imint/utils.py": "d515a15442852833a99c7e0988572248dbea7717c51cdb35aeb7839600ceacc8",
       "scripts/im023_retrain.py": "b20780b3c51b9f888e841ad54d79f655cc9ff8dc9ad17293eb90b8dac03bcc28",
+      "scripts/relabel_barrblandskog.py": "f8048ab72a142a878f3fb78034ecef22d98d6a4d435a7acca83927f0918766c2",
       "scripts/train_unified.py": "4a5084f0d6136f04490fc635bd79ae4f0f67b3f4624a8265359c6845b4f505f4"
     }
+  },
+  "control_cohort": {
+    "train_tiles": [
+      7049,
+      7055
+    ],
+    "derivation": "The control's pinned training log records epoch 1's lr = 6.659108087679517e-05 for parameter group 0 (the decoder, at cfg.lr = 1e-4). The trainer ramps it linearly over warmup_steps = int(epochs * ceil(N / batch_size) * warmup_fraction) = int(30 * ceil(N / 8) * 0.05), one step per batch; its loader uses drop_last=True over a sampler with one sample per tile, so epoch 1 has floor(N / 8) batches. lr = 1e-4 * floor(N/8) / warmup_steps holds exactly for 881 / 1323, N in 7049..7055.",
+    "val_tiles": "not recoverable: the validation count leaves no trace in the training log"
   }
 }
