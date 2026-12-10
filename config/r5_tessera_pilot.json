@@ -1,0 +1,117 @@
+{
+  "schema": "r5-tessera-pilot/1",
+  "scope": "preparation-only",
+  "model": "tessera_v1",
+  "embedding_source": "geotessera-0.10.2",
+  "tile_size": 512,
+  "image_size": 504,
+  "num_classes": 28,
+  "crop_classes": [
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+  ],
+  "metric_version": "miou-ignore-target-v2",
+  "seed": 42,
+  "head": {
+    "teacher": "the IM-023 TESSERA control checkpoint, the same bound artifact as comparison.baseline_checkpoint",
+    "features": "128 gated pre-classifier channels",
+    "scaler": "StandardScaler fitted on clean training partition only",
+    "hidden_layer_sizes": [
+      128
+    ],
+    "max_iter": 500,
+    "early_stopping": false,
+    "random_state": 42,
+    "teacher_decision": "Tobias 2026-12-10: the control, not R4. R4 trained on the retired v1 embeddings; the canonical tessera key became v2 on 2026-10-07 (36.6 % of values differ). The control trained on v2 (2026-11-06), so teacher, student and baseline share inputs."
+  },
+  "treatment": {
+    "base_labels": "the control's labels: R4's forest-distilled sidecars (/cephfs/distill/tessera_r2), unchanged",
+    "replace_where": "label in 11..21, within the centre crop",
+    "preserve": "all other label pixels, every other sidecar key, fraction targets",
+    "validation_labels": "the control's labels for both arms (byte-identical copies in R5's label directory)"
+  },
+  "comparison": {
+    "decision": "Tobias 2026-12-09: the baseline is the IM-023 TESSERA control; the fixed criterion's R4 is read as that control",
+    "baseline_arm": "im023_control",
+    "treatment_arm": "r5",
+    "baseline_checkpoint": {
+      "path": "/cephfs/checkpoints/im023/tessera_control/best_model.pt",
+      "training_log": "/cephfs/checkpoints/im023/tessera_control/training_log.json",
+      "producer": "k8s/im023/train-tessera-control-job.yaml",
+      "sha256": "d2f3e390ceddc53ff7ca49b114740c1a058b6145bdc6ed8a34c768bc465508e8",
+      "role": "comparison baseline and crop-head teacher; evaluated, not retrained"
+    },
+    "shared": "evaluator code and runtime/image, protected crop points and their order, truth, vocabulary, LULC validation tiles, labels and masks",
+    "caveats": [
+      "The control, like R4, trained on all tiles, including those holding protected crop points: their imagery and map labels (LPIS crop classes among them), never their LUCAS labels. R5's student trains on the filtered cohort.",
+      "R5's student trains on fewer tiles than the control: every tile holding a protected crop point is removed."
+    ]
+  },
+  "student": {
+    "arm": "r5",
+    "recipe": "scripts/im023_retrain.py --variant control: R4's flags, 28 classes, the corrected FractionLoss",
+    "recipe_job": "k8s/im023/train-tessera-control-job.yaml",
+    "entrypoint": "scripts/train_unified.py",
+    "epochs": 30,
+    "differs_from_control_only_in": [
+      "--label-dir",
+      "--checkpoint-dir"
+    ],
+    "labels": "the control's labels with only the in-crop crop pixels of training tiles replaced",
+    "cohort": "the control's: the data root's split files, gated by the label directory; R5's holds no sidecar for a tile with a protected crop point, so the loader drops it from training",
+    "class_weights": "<data_dir>/class_stats.json as the control read it, bound by sha256 in the bundle",
+    "recipe_check": "after training, the resolved TrainingConfig equals the control's training_log.json config except checkpoint_dir (and epochs for the probe)",
+    "runner": "scripts/run_r5_tessera.py",
+    "aux_channel_names": [
+      "height",
+      "volume",
+      "basal_area",
+      "diameter",
+      "dem",
+      "vpp_sosd",
+      "vpp_eosd",
+      "vpp_length",
+      "vpp_maxv",
+      "vpp_minv",
+      "markfukt"
+    ],
+    "hardware": {
+      "source": "k8s/im023/train-tessera-control-job.yaml",
+      "accelerator": "nvidia-h100",
+      "gpus": 1,
+      "cpu": "16",
+      "memory": "80Gi",
+      "shm": "32Gi",
+      "excluded_nodes": [
+        "p02r08srv02"
+      ],
+      "pod_deadline_seconds": 43200
+    },
+    "not_reproduced": [
+      "training environment: the control ran python:3.11-slim with torch 2.5.1+cu121 and unpinned timm/numpy/scipy/scikit-learn at source 59bd048; R5 runs in the sealed crop-distill image",
+      "training membership: the control did not log its tiles (log_training_exposure false); the cohort must be re-resolved with its loader and checked against its logged counts"
+    ]
+  },
+  "success": {
+    "crop_accuracy_delta_strictly_above": 0.0,
+    "max_lulc_miou_drop": 0.005
+  },
+  "execution_requirements": [
+    "reviewed preparation PR",
+    "verified NFI freeze and new private v2 input bundle",
+    "reviewed image digest and source commit",
+    "one-cell runtime probe approved by the user",
+    "concrete GPU cost proposal approved before student training",
+    "matched evaluator records binding keys, truth, masks, inputs, vocabulary and runtime"
+  ],
+  "queue_integration": "none"
+}
