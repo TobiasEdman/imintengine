@@ -313,7 +313,7 @@ def main():
     # ── Step 5: NMD land cover ──────────────────────────────────────
     print("\n[5] Running NMD analysis...")
     try:
-        # The showcase stays on NMD 2018 until its images are regenerated on 2023.
+        # NMD 2018, kept in outputs/ only: the tab shows NMD 2023 from scripts/showcase_nmd_tabs.py.
         nmd = NMDAnalyzer(config={"product": 2018})
         nmd_result = nmd.run(
             ref_rgb, bands=ref_bands, date=ref_date,

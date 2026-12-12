@@ -157,6 +157,8 @@ def main():
         )
 
     # ── Step 4: NMD ───────────────────────────────────────────────────
+    # NMD 2018, kept in outputs/ only: the tab's NMD 2023 layer and its in-block
+    # chart come from scripts/showcase_nmd_tabs.py.
     print("\n[4] Fetching NMD land cover...")
     nmd_result = None
     try:

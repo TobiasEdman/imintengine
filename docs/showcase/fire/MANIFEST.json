@@ -1388,5 +1388,158 @@
     ],
     "sha256": "3af7f8c0823f7ac264f177bb6b227a3095db3c9b211ec160f4f7b0e523bc5197",
     "size": 80652
+  },
+  "change_detection": {
+    "description": "Change detection and dNBR of the fire run, re-run on its cached bands and baseline. The same run gives the tab's change and dNBR cards (cards) and its NMD 2018 charts (data/chart-data.json, _meta.fire_nmd_2018).",
+    "produced_by": "scripts/showcase_fire_change.py",
+    "produced_at": "2026-11-29T22:14:24.161972+00:00",
+    "git_sha": "dca8fa2eb7045262f490b66d70c032049e0399b1",
+    "git_dirty": false,
+    "run": {
+      "analyzer": "imint.analyzers.change_detection.ChangeDetectionAnalyzer",
+      "settings": {
+        "min_region_pixels": 50,
+        "threshold": 0.15
+      },
+      "date": "2018-07-24",
+      "baseline": {
+        "_bands.npy": {
+          "sha256": "13d9717a356467cfc49c124efdb454002078f1efe0c826681e20e3958ff95317",
+          "size": 3582200
+        },
+        "_scl.npy": {
+          "sha256": "ce8b6da26713ebb8f0e18ad9438a3f67efd4640c7b42a43f5a330aa2cab8b6fd",
+          "size": 149381
+        },
+        "_geo.json": {
+          "sha256": "71635dd9bc3a1367d00dab1754c5c234f048966ef169aa01b785b7cdda0cb72b",
+          "size": 148
+        }
+      },
+      "inputs": {
+        "bands_meta": {
+          "file": "2018-07-24_bands_meta.json",
+          "sha256": "23dd9b80e60b15d66b3a2559cab10b5c33e36e19455df653acc8d94cc7339b94",
+          "size": 825
+        },
+        "settings": {
+          "file": "analyzers_full.yaml",
+          "sha256": "e3624cec3905dc6fb72d92741627e5055790ddcdff5bfad34de8a513ac08fd72",
+          "size": 292
+        },
+        "bands": {
+          "B02": {
+            "file": "2018-07-24_B02.npy",
+            "sha256": "9307cae73aeff76914bbbf33d0b9fb35ce8827910978f0b568d53a48daef9789",
+            "size": 597140
+          },
+          "B03": {
+            "file": "2018-07-24_B03.npy",
+            "sha256": "86f32f617c40accd6bb9328091f930bb2224add67c7e33f2b299dcd836e114c8",
+            "size": 597140
+          },
+          "B04": {
+            "file": "2018-07-24_B04.npy",
+            "sha256": "a32d668ae90873f98f97a4d325a76c5093710a5652f339dc90c54a69d4b55cc4",
+            "size": 597140
+          },
+          "B08": {
+            "file": "2018-07-24_B08.npy",
+            "sha256": "d50ac43d8a147f20dd1a8cf548500b8daa295a0645f7fda5a4e2714cc54b1db4",
+            "size": 597140
+          },
+          "B11": {
+            "file": "2018-07-24_B11.npy",
+            "sha256": "b67b5dc5f1ab0096e90b4d4eef5c1272752b3bac603620ee3921c951949ce63a",
+            "size": 597140
+          },
+          "B12": {
+            "file": "2018-07-24_B12.npy",
+            "sha256": "384070a6601d8fda0f569325517074efb3c28572138eade2f7492bb471c9fe4e",
+            "size": 597140
+          }
+        }
+      },
+      "change_fraction": 0.2274,
+      "n_regions": 49,
+      "bands_used": [
+        "B02",
+        "B03",
+        "B04",
+        "B08",
+        "B11",
+        "B12"
+      ],
+      "valid_pixels": 149253,
+      "cloud_masked_pixels": 0,
+      "dnbr_mean": 0.2906,
+      "dnbr_severity": {
+        "high_severity": 0.0894,
+        "moderate_high": 0.1871,
+        "moderate_low": 0.2229,
+        "low_severity": 0.2312,
+        "unburned": 0.2371
+      },
+      "grid_alignment": {
+        "offset_row": 0,
+        "offset_col": 0,
+        "aligned_shape": [
+          559,
+          267
+        ],
+        "subpixel_dy": -0.0605,
+        "subpixel_dx": 0.1306
+      },
+      "outputs": {
+        "change_mask": {
+          "dtype": "bool",
+          "sha256": "cd5900f1c0b87f4dd17d1c48d26315e2822bf14430787908b988c0a242b90fd2"
+        },
+        "change_diff": {
+          "dtype": "float32",
+          "sha256": "69b8437fd5f0f1e8823faef222c240ca618b5efb090401ee49e377b4fd99a88a"
+        },
+        "dnbr": {
+          "dtype": "float32",
+          "sha256": "d3688ef98f4d38ce596115617fdc40e2b7b8c4bf395035de04680790c4914ca2"
+        }
+      }
+    },
+    "cards": {
+      "valid_pixels": 149253,
+      "changed_pixels": 33941,
+      "change_fraction": 0.2274,
+      "n_regions": 49,
+      "high_severity_min_dnbr": 0.66,
+      "high_severity_pixels": 13343,
+      "high_severity_fraction": 0.0894,
+      "pixel_area_m2": 100.0,
+      "high_severity_km2": 1.33
+    },
+    "files": {
+      "change_gradient.png": {
+        "file": "change_gradient.png",
+        "sha256": "8174b8a7ec8dda1ce51d8041c266559d00a1f808368cfc42ca67c6d70e9402cf",
+        "size": 202126,
+        "source": "change_diff",
+        "drawing": "imint.exporters.export.save_change_gradient_png: the L2 change norm, hot_r, scaled to its 98th percentile"
+      },
+      "dnbr_clean.png": {
+        "file": "dnbr_clean.png",
+        "sha256": "41d450cb83ad402fa740d572cf229fa597a3a3cb3cbf9b06b1b053648cd7f603",
+        "size": 47107,
+        "source": "dnbr",
+        "drawing": "imint.exporters.export.save_dnbr_clean_png: dNBR in the seven USGS classes",
+        "colours": [
+          "#1a9850",
+          "#91cf60",
+          "#d73027",
+          "#d9ef8b",
+          "#f46d43",
+          "#fdae61",
+          "#fee08b"
+        ]
+      }
+    }
   }
 }

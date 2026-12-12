@@ -4,7 +4,8 @@ Fetches Sentinel-2 data from CDSE Sentinel Hub HTTP API (no openEO),
 runs YOLO vessel detection, and generates both raster overlay and
 GeoJSON from the same analysis run to ensure coordinate consistency.
 
-Also regenerates RGB, spectral indices, and NMD.
+Also regenerates RGB, spectral indices, and an NMD 2018 overlay in
+outputs/ (the tab's NMD 2023 layer comes from scripts/showcase_nmd_tabs.py).
 
 Usage:
     .venv/bin/python scripts/generate_marine_leisure_showcase.py
@@ -137,7 +138,7 @@ def main():
 
     # ── Step 4: NMD ───────────────────────────────────────────────
     print("\n[4/6] Running NMD analyzer...")
-    # The showcase stays on NMD 2018 until its images are regenerated on 2023.
+    # NMD 2018, kept in outputs/ only: the tab shows NMD 2023 from scripts/showcase_nmd_tabs.py.
     nmd = NMDAnalyzer(config={"product": 2018})
     nmd_result = nmd.run(
         rgb, bands=bands, date=date, coords=COORDS_WGS84,
@@ -185,7 +186,6 @@ def main():
         "vessels_clean.png": docs_showcase,
         "ndvi_clean.png": docs_showcase,
         "ndwi_clean.png": docs_showcase,
-        "nmd_overlay.png": docs_showcase,
         "vessels.geojson": docs_data,
     }
 

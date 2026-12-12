@@ -128,6 +128,19 @@ def test_layers_are_bound_to_their_sources_and_name_no_input_path(tmp_path: Path
         assert _sha(out / layer["file"]) == layer["sha256"]
 
 
+def test_a_rerun_keeps_the_change_images_record(tmp_path: Path) -> None:
+    """change_detection is scripts/showcase_fire_change.py's; this script must not drop it."""
+    args = _inputs(tmp_path)
+    (tmp_path / "out").mkdir()
+    kept = {"produced_by": "scripts/showcase_fire_change.py",
+            "files": {"dnbr_clean.png": {"sha256": "a" * 64}}}
+    (tmp_path / "out/MANIFEST.json").write_text(json.dumps({"change_detection": kept, "nmd_2018": "stale"}))
+    result = _run(args)
+    assert result.returncode == 0, result.stderr
+    manifest = json.loads((tmp_path / "out/MANIFEST.json").read_text())
+    assert manifest["change_detection"] == kept and manifest["nmd_2018"] != "stale"
+
+
 def test_a_year_that_differs_from_its_run_manifest_is_refused_before_writing(tmp_path: Path) -> None:
     result = _run(_inputs(tmp_path, tamper=True))
     assert result.returncode != 0 and "2024: classification.png differs from the run MANIFEST" in result.stderr
@@ -208,10 +221,15 @@ def test_nmd_2018_draws_barrblandskog_as_its_own_class() -> None:
     assert drawn == entry["pixels"] == layer["codes"]["113"] > 0
 
 
+#: Counts and file sizes, which are no positions.
+NOT_POSITIONS = {"size", "pixels", "valid_pixels", "changed_pixels", "high_severity_pixels"}
+
+
 def _numbers(value):
     if isinstance(value, dict):
-        for item in value.values():
-            yield from _numbers(item)
+        for key, item in value.items():
+            if key not in NOT_POSITIONS:
+                yield from _numbers(item)
     elif isinstance(value, list):
         for item in value:
             yield from _numbers(item)

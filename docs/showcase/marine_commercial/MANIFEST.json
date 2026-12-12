@@ -1,0 +1,234 @@
+{
+  "description": "NMD 2023 layer of the marine_commercial tab on the tab's grid, drawn from the national raster. Written by scripts/showcase_nmd_tabs.py; the tab's other files predate it.",
+  "produced_at": "2026-11-29T20:20:32.008071+00:00",
+  "produced_by": "scripts/showcase_nmd_tabs.py",
+  "git_sha": "4de130d62605693847af46fafc479ba68b253a7f",
+  "git_dirty": false,
+  "tab": "marine_commercial",
+  "grid": {
+    "crs": "EPSG:3006",
+    "bounds_3006": [
+      347870,
+      6209570,
+      356800,
+      6215450
+    ],
+    "shape": [
+      588,
+      893
+    ],
+    "transform": [
+      10.0,
+      0.0,
+      347870.0,
+      0.0,
+      -10.0,
+      6215450.0
+    ]
+  },
+  "nmd_2023": {
+    "file": "nmd_2023.png",
+    "product": "NMD 2023 basskikt v2.1",
+    "raster": {
+      "file": "NMD2023bas_v2_1.tif",
+      "sha256": "a1bc4a66557e2f01b5f6993eddacc585ed8617bb3acfbe430a5d01391391b0fe",
+      "size": 10852673468
+    },
+    "window": {
+      "dtype": "uint16",
+      "sha256": "299ca8fd78127201696a5e02aad7dec8f7a0aad29a16fe9d3160ce07d7603be3"
+    },
+    "qml_sha256": "0154ee34d2ccc150246ea4901adaac3765b9cf02b1ea5c2d35ff07fc800a4322",
+    "drawing": "level 2 of imint.analyzers.nmd.NMD2023_LEGEND, imint.exporters.export.save_nmd_overlay(palette='nmd2023_l2')",
+    "pixels": 525084,
+    "codes": {
+      "0": 342721,
+      "51": 7167,
+      "52": 11300,
+      "53": 8073,
+      "61": 23,
+      "62": 145940,
+      "111": 145,
+      "112": 13,
+      "113": 143,
+      "114": 1498,
+      "115": 228,
+      "116": 1877,
+      "117": 583,
+      "411": 394,
+      "4211": 312,
+      "4212": 979,
+      "4213": 392,
+      "4221": 270,
+      "4222": 760,
+      "4223": 290,
+      "4231": 218,
+      "4232": 901,
+      "4233": 857
+    },
+    "level1": {
+      "outside": {
+        "pixels": 342721,
+        "fraction": 0.6527
+      },
+      "forest": {
+        "pixels": 4487,
+        "fraction": 0.0085
+      },
+      "open_land": {
+        "pixels": 5373,
+        "fraction": 0.0102
+      },
+      "developed": {
+        "pixels": 26540,
+        "fraction": 0.0505
+      },
+      "water": {
+        "pixels": 145963,
+        "fraction": 0.278
+      }
+    },
+    "legend": [
+      {
+        "key": "outside",
+        "color": "#808080",
+        "name": "Utanför NMD 2023",
+        "pixels": 342721
+      },
+      {
+        "key": "51",
+        "color": "#581313",
+        "name": "Exploaterad mark, byggnad",
+        "pixels": 7167
+      },
+      {
+        "key": "52",
+        "color": "#e24549",
+        "name": "Exploaterad mark, ej byggnad eller väg/järnväg",
+        "pixels": 11300
+      },
+      {
+        "key": "53",
+        "color": "#161616",
+        "name": "Exploaterad mark, väg/järnväg",
+        "pixels": 8073
+      },
+      {
+        "key": "61",
+        "color": "#6699cc",
+        "name": "Sjö och vattendrag",
+        "pixels": 23
+      },
+      {
+        "key": "62",
+        "color": "#89ccf9",
+        "name": "Hav",
+        "pixels": 145940
+      },
+      {
+        "key": "111",
+        "color": "#6d8b05",
+        "name": "Tallskog på fastmark",
+        "pixels": 145
+      },
+      {
+        "key": "112",
+        "color": "#2c5f00",
+        "name": "Granskog på fastmark",
+        "pixels": 13
+      },
+      {
+        "key": "113",
+        "color": "#4e6f00",
+        "name": "Barrblandskog på fastmark",
+        "pixels": 143
+      },
+      {
+        "key": "114",
+        "color": "#38a800",
+        "name": "Lövblandad barrskog på fastmark",
+        "pixels": 1498
+      },
+      {
+        "key": "115",
+        "color": "#4be600",
+        "name": "Triviallövskog på fastmark",
+        "pixels": 228
+      },
+      {
+        "key": "116",
+        "color": "#aaff00",
+        "name": "Ädellövskog på fastmark",
+        "pixels": 1877
+      },
+      {
+        "key": "117",
+        "color": "#96e600",
+        "name": "Triviallövskog med ädellövinslag på fastmark",
+        "pixels": 583
+      },
+      {
+        "key": "411",
+        "color": "#e0e0e0",
+        "name": "Öppen mark utan vegetation (ej glaciär eller varaktigt snöfält)",
+        "pixels": 394
+      },
+      {
+        "key": "4211",
+        "color": "#ccd69e",
+        "name": "Torr buskdominerad mark",
+        "pixels": 312
+      },
+      {
+        "key": "4212",
+        "color": "#abc8a6",
+        "name": "Frisk buskdominerad mark",
+        "pixels": 979
+      },
+      {
+        "key": "4213",
+        "color": "#9eb591",
+        "name": "Frisk-fuktig buskdominerad mark",
+        "pixels": 392
+      },
+      {
+        "key": "4221",
+        "color": "#d6c29e",
+        "name": "Torr risdominerad mark",
+        "pixels": 270
+      },
+      {
+        "key": "4222",
+        "color": "#cdaa66",
+        "name": "Frisk risdominerad mark",
+        "pixels": 760
+      },
+      {
+        "key": "4223",
+        "color": "#886f44",
+        "name": "Frisk-fuktig risdominerad mark",
+        "pixels": 290
+      },
+      {
+        "key": "4231",
+        "color": "#ffebae",
+        "name": "Torr gräsdominerad mark",
+        "pixels": 218
+      },
+      {
+        "key": "4232",
+        "color": "#ffd27e",
+        "name": "Frisk gräsdominerad mark",
+        "pixels": 901
+      },
+      {
+        "key": "4233",
+        "color": "#ffbe7e",
+        "name": "Frisk-fuktig gräsdominerad mark",
+        "pixels": 857
+      }
+    ],
+    "sha256": "e44078dea4fd8a7ce1f330f3d34dde2334edd474fc8e8cd22a1ef6a614f1f1c9",
+    "size": 45074
+  }
+}

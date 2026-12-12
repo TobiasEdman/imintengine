@@ -332,11 +332,15 @@ def main() -> None:
     record = tessera["record"]
     for year in record["years"].values():
         year.update(written[year["file"]])
+    # change_detection (the change and dNBR images) is scripts/showcase_fire_change.py's; keep it.
+    manifest_path = args.out_dir / "MANIFEST.json"
+    previous = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     manifest = {
         "description": ("Fire tab (Kårbölebranden) layers on the AOI grid: TESSERA R4 land cover "
                         "per year, copied from one render run, and NMD 2018 (before the fire) "
                         "and NMD 2023 drawn from the national rasters. Files written by "
-                        "scripts/showcase_fire_years.py; the tab's other images predate it."),
+                        "scripts/showcase_fire_years.py; change_detection lists those of "
+                        "scripts/showcase_fire_change.py; the tab's other images predate both."),
         "produced_at": datetime.now(timezone.utc).isoformat(),
         "produced_by": "scripts/showcase_fire_years.py",
         "git_sha": sha, "git_dirty": dirty,
@@ -344,9 +348,9 @@ def main() -> None:
         "tessera_r4": record,
         **{name: {**layer["record"], **written[layer["record"]["file"]]}
            for name, layer in nmd.items()},
+        **({"change_detection": previous["change_detection"]} if "change_detection" in previous else {}),
     }
-    (args.out_dir / "MANIFEST.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps({"out_dir": str(args.out_dir), "files": sorted(written),
                       "years": sorted(record["years"])}))
 

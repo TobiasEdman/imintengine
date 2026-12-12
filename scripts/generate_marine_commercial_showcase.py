@@ -136,7 +136,7 @@ def main():
             cmap_name="RdBu", vmin=-1, vmax=1,
         )
 
-    # The showcase stays on NMD 2018 until its images are regenerated on 2023.
+    # NMD 2018, kept in outputs/ only: the tab shows NMD 2023 from scripts/showcase_nmd_tabs.py.
     nmd = NMDAnalyzer(config={"product": 2018})
     nmd_result = nmd.run(
         rgb, bands=bands, date=date, coords=coords,
@@ -276,7 +276,7 @@ def main():
     for fname in [
         "rgb.png", "vessels_clean.png", "ai2_vessels_clean.png",
         "vessel_heatmap_clean.png", "ai2_vessel_heatmap_clean.png",
-        "nmd_overlay.png", "ndvi_clean.png", "ndwi_clean.png",
+        "ndvi_clean.png", "ndwi_clean.png",
         "sjokort.png",
     ]:
         src = os.path.join(out_dir, fname)
