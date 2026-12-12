@@ -49,7 +49,7 @@ _LATENCY_LOW_S = 30.0       # p90 below this → scale up
 _ERROR_RATE_HIGH = 0.30     # >30 % errors → scale down
 
 from .config import TrainingConfig
-from imint.schema.class_schema import nmd_raster_to_lulc
+from imint.schema.class_schema import LULC_CLASS_NAMES_19, nmd_raster_to_lulc
 from .sampler import (
     generate_grid, grid_to_wgs84, split_by_latitude,
     densify_grid, generate_densification_regions,
@@ -68,6 +68,9 @@ from .copernicus_dem import fetch_dem_tile
 
 # Sentinel value to signal that the NMD producer is done
 _NMD_DONE = None
+
+# 19-class index written over sea-densified cells that NMD does not cover.
+_WATER_SEA_19 = next(i for i, n in LULC_CLASS_NAMES_19.items() if n == "water_sea")
 
 # Adaptive concurrency controller — adjusts fetch parallelism to DES health
 class _AdaptiveWorkerPool:
@@ -577,9 +580,7 @@ def prepare_training_data(config: TrainingConfig) -> None:
                     # Polite pause if we had to hit DES (not cache)
                     if not nmd_result.from_cache:
                         time.sleep(0.5)
-                    labels = nmd_raster_to_lulc(
-                        nmd_result.nmd_raster, num_classes=config.num_classes,
-                    )
+                    labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
                     valid_frac = float(np.mean(labels > 0))
                     is_sea_cell = getattr(cell, "skip_land_filter", False)
                     if valid_frac < 0.01 and not is_sea_cell:
@@ -913,10 +914,7 @@ def prepare_training_data(config: TrainingConfig) -> None:
                         target_shape=image.shape[1:],
                         product=2018,
                     )
-                    labels = nmd_raster_to_lulc(
-                        nmd_result.nmd_raster,
-                        num_classes=config.num_classes,
-                    )
+                    labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
 
                     # ── Optional: height channel ──────────────────────
                     save_kwargs = dict(
@@ -1299,20 +1297,12 @@ def prepare_training_data(config: TrainingConfig) -> None:
                     target_shape=ref_shape,
                     product=2018,
                 )
-                labels = nmd_raster_to_lulc(
-                    nmd_result.nmd_raster,
-                    num_classes=config.num_classes,
-                )
+                labels = nmd_raster_to_lulc(nmd_result.nmd_raster)
 
-                # Sea-densified cells with no NMD coverage: assign water
+                # Sea-densified cells with no NMD coverage: assign water_sea
                 is_sea_cell = getattr(cell, "skip_land_filter", False)
                 if is_sea_cell and float(np.mean(labels > 0)) < 0.01:
-                    water_class = {
-                        10: 10,   # 10-class: water
-                        12: 12,   # 12-class: water
-                        19: 19,   # 19-class: water_sea
-                    }.get(config.num_classes, 19)
-                    labels = np.full_like(labels, water_class)
+                    labels = np.full_like(labels, _WATER_SEA_19)
 
                 # ── Compute day-of-year for temporal position encoding ──
                 doy_values = []

@@ -15,7 +15,6 @@
     "SEASONAL_CLOUD_THRESHOLD": "0.10",
     "B02_HAZE_THRESHOLD": "0.06",
     "TILES_DIR": "/cfs/tiles",
-    "NUM_CLASSES": "10",
     "TILE_SIZE_PX": "256",
     "CDSE_CLIENT_ID": "",
     "CDSE_CLIENT_SECRET": ""

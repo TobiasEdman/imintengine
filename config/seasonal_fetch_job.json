@@ -16,7 +16,6 @@
         "VPP_GUIDED": "true",
         "SEASONAL_CLOUD_THRESHOLD": "0.10",
         "TILES_DIR": "/cfs/tiles",
-        "NUM_CLASSES": "10",
         "B02_HAZE_THRESHOLD": "0.06",
         "DES_TOKEN": "",
         "CDSE_CLIENT_ID": "",
