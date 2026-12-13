@@ -248,6 +248,11 @@ def control_train_tile_range() -> tuple[int, int]:
     return low, high
 
 
+def control_class_stats() -> dict:
+    """The control's class_stats.json as recorded on icekube: size and sha256 prefix."""
+    return json.loads(DECLARATION.read_text())["control_class_stats"]
+
+
 def lucas_years() -> set[int]:
     """The LUCAS survey years whose truth is valid crop truth (Tobias, 2026-12-10)."""
     return set(json.loads(DECLARATION.read_text())["lucas_years"]["years"])
@@ -302,21 +307,25 @@ def protected_points_in_training(train: list[str], holdout: pd.DataFrame, invent
 
 
 def control_cohort(data_dir: Path, label_dir: Path) -> dict[str, list[str]]:
-    """The control's loader membership, resolved as UnifiedDataset resolves it for
-    TESSERA: each split file's names, in order, present in the tile root, then
-    the label_dir gate (a tile without a sidecar is dropped). No model keys apply."""
+    """The control's loader membership, resolved by the loader itself.
+
+    The control's train_unified.py built UnifiedDataset with no split_dir and no
+    cohort_dir. With no split file in the data root, _load_tile_list takes every
+    *.npz there and assigns it to validation when int(md5(file name)) % 100 < 10,
+    otherwise to training; the label_dir gate then drops a tile without a
+    sidecar. TESSERA needs no model keys. A data root the control's loader did
+    not see (a tiles/ subdirectory, a split file) is refused.
+    """
+    from imint.training.unified_dataset import UnifiedDataset
+
     if (data_dir / "tiles").exists():
         raise ValueError("a tiles/ subdirectory would become the loader's tile root; refused")
-    present = {path.name for path in data_dir.glob("*.npz")}
-    cohort = {}
-    for split in ("train", "val"):
-        listed = [line.strip() for line in (data_dir / f"split_{split}.txt").read_text().splitlines()
-                  if line.strip()]
-        if len(listed) != len(set(listed)):
-            raise ValueError(f"split_{split}.txt lists a tile twice")
-        cohort[split] = [name.removesuffix(".npz") for name in listed
-                         if name in present and (label_dir / name).exists()]
-    return cohort
+    split_files = sorted(name for name in ("split_train.txt", "split_val.txt") if (data_dir / name).exists())
+    if split_files:
+        raise ValueError(f"the control's loader read no split files; the data root holds {split_files}")
+    return {split: [name.removesuffix(".npz") for name in UnifiedDataset(
+                lulc_dir=data_dir, split=split, label_dir=label_dir, backbone_family="tessera").tile_names]
+            for split in ("train", "val")}
 
 
 def prepare(inputs: dict, out: Path) -> dict:
@@ -380,10 +389,6 @@ def prepare(inputs: dict, out: Path) -> dict:
     if not low <= len(expected["train"]) <= high:
         raise ValueError(f"{len(expected['train'])} training tiles; the control's training log "
                          f"admits {low}..{high}")
-    listed_train = {line.strip().removesuffix(".npz")
-                    for line in (data_dir / "split_train.txt").read_text().splitlines() if line.strip()}
-    if set(cohort["val"]) & listed_train:
-        raise ValueError("cohort validation tiles appear in split_train.txt")
     clean, forbidden, counts = exclude_protected(
         frames[INDEX_NAME], frames[VALIDATOR_HOLDOUT_INDEX_NAME], source, cohort["train"],
     )
@@ -394,11 +399,15 @@ def prepare(inputs: dict, out: Path) -> dict:
     if survey_years != declared_years:
         raise ValueError(f"the truth's survey years {sorted(survey_years)} are not the "
                          f"declared LUCAS years {sorted(declared_years)}")
-    # The control's class weights: <data_dir>/class_stats.json, or uniform if absent.
-    stats_path = data_dir / "class_stats.json"
-    class_stats = identity(stats_path) if stats_path.is_file() else None
-    # The control's split ledger, which R5's loader reads as the control's did.
-    split_files = {split: identity(data_dir / f"split_{split}.txt") for split in ("train", "val")}
+    # The control's class and tile sampling weights: <data_dir>/class_stats.json.
+    # The trainer falls back to uniform weights without it, which no config check sees.
+    stats_path, declared_stats = data_dir / "class_stats.json", control_class_stats()
+    if not stats_path.is_file():
+        raise ValueError(f"{stats_path} is missing; the control's class and sampling weights came from it")
+    class_stats = identity(stats_path)
+    if (class_stats["size"] != declared_stats["size"]
+            or class_stats["sha256"] != declared_stats["sha256"]):
+        raise ValueError(f"{stats_path} is not the class_stats.json the control read")
     student_names = set(train) | set(cohort["val"])
     all_names = student_names | set(holdout.tile_name)
     # Year checks guard the truth R5 uses: the head's clean rows on training
@@ -454,7 +463,6 @@ def prepare(inputs: dict, out: Path) -> dict:
         "splits": {"train": train, "val": sorted(cohort["val"])}, "forbidden_tiles": forbidden,
         "inventory": inventory, "counts": counts, "class_stats": class_stats,
         "lucas_years": sorted(declared_years),
-        "split_files": split_files,
         # Reported checks keep their tiles in training, as the control trained on them.
         "training_tile_checks": {"policies": policies,
                                  "failed": {check: len(tiles) for check, tiles in failed_tiles.items()},
@@ -479,13 +487,8 @@ def load_bundle(path: Path, expected_sha256: str) -> dict:
         capture(record)
     for record in bundle["indices"].values():
         capture(record)
-    stats_path = Path(bundle["roots"]["data_dir"]) / "class_stats.json"
-    if (bundle["class_stats"] is None) == stats_path.exists() or (
-            bundle["class_stats"] is not None and identity(stats_path) != bundle["class_stats"]):
+    if identity(Path(bundle["class_stats"]["path"])) != bundle["class_stats"]:
         raise ValueError("class statistics changed after preparation")
-    for record in bundle["split_files"].values():
-        if identity(Path(record["path"])) != record:
-            raise ValueError("split files changed after preparation")
     for entry in bundle["inventory"].values():
         for key in ("tile", "label", "fraction"):
             if key not in entry:

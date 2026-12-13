@@ -70,8 +70,8 @@
       "--checkpoint-dir"
     ],
     "labels": "the control's labels with only the in-crop crop pixels of training tiles replaced",
-    "cohort": "the control's: the data root's split files, gated by the label directory; R5's holds no sidecar for a tile with a protected crop point, so the loader drops it from training",
-    "class_weights": "<data_dir>/class_stats.json as the control read it, bound by sha256 in the bundle",
+    "cohort": "the control's: every *.npz in the data root, validation when int(md5(file name)) % 100 < 10, otherwise training (UnifiedDataset._load_tile_list without a split file), gated by the label directory; R5's holds no sidecar for a tile with a protected crop point, so the loader drops it",
+    "class_weights": "<data_dir>/class_stats.json as the control read it (class and tile sampling weights); required, matched to control_class_stats, bound in the bundle",
     "recipe_check": "after training, the resolved TrainingConfig equals the control's training_log.json config except checkpoint_dir (and epochs for the probe)",
     "runner": "scripts/run_r5_tessera.py",
     "aux_channel_names": [
@@ -247,5 +247,11 @@
     ],
     "decision": "Tobias 2026-12-10: LUCAS crop truth is valid only in its survey years. R5 replaces crop pixels only on training tiles of 2018 and 2022; every other training tile keeps the control's labels byte-identical, their crop classes from that year's LPIS. prepare derives the years from the truth and refuses if they differ."
   },
-  "head_truth_years": "refuse: every LUCAS truth row R5 uses lies on a tile of its own year — the clean head rows on training tiles, which must also be LUCAS years, and the protected rows on evaluation tiles (no year fallback for crops)"
+  "head_truth_years": "refuse: every LUCAS truth row R5 uses lies on a tile of its own year — the clean head rows on training tiles, which must also be LUCAS years, and the protected rows on evaluation tiles (no year fallback for crops)",
+  "control_class_stats": {
+    "path": "/cephfs/unified_v2_512/class_stats.json",
+    "size": 1606,
+    "sha256": "87f7166fd5872839c3c69956ce22c0b60701faf3dde9b98750144a69aa6c14fb",
+    "evidence": "icekube's data root: 1,606 bytes, modified 2026-07-21, before the control trained on 2026-11-06. The same bytes are on ice (checked 2026-12-13; sha256 equal on icekube, locally and on ice)."
+  }
 }

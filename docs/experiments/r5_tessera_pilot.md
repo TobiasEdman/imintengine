@@ -125,8 +125,10 @@ not rerun or change its experiment.
   control checkpoint by its pinned digest, in two named roles (teacher and
   baseline), and the control's final training log by its pinned digest
   (`5548efd8…`). The log must sit beside the checkpoint and name its
-  directory. It also binds the data root's `class_stats.json` (or its absence)
-  and split files, which the student's loader reads as the control's did.
+  directory. It also binds the data root's `class_stats.json`, the source
+  of the control's class and tile-sampling weights. It is required and must
+  match the file the control read (`control_class_stats`): without it the
+  trainer silently falls back to uniform weights, which no config check sees.
   No input is modified and an existing output directory is refused.
 - `produce`: authenticate that bundle and the sealed image, load the bound
   control as teacher with the existing strict checkpoint loader, use the existing
@@ -162,11 +164,16 @@ let the inputs pass. The guards in `prepare`:
 - The roots must be the control's (`scripts/im023_retrain.py` `PATHS`):
   `data_dir`, `label_dir` (`/cephfs/distill/tessera_r2`, with `_GATE_OK`) and
   `frac_dir`.
-- The `cohort` must equal the control's loader membership, resolved as
-  `UnifiedDataset` resolves it for TESSERA. That is each split file's names
-  present in the tile root, then the label-dir gate. A `tiles/` subdirectory,
-  which would become the loader's tile root, is refused. So is a split file
-  that lists a tile twice, and a validation tile listed in `split_train.txt`.
+- The `cohort` must equal the control's loader membership, resolved by the
+  loader itself (`UnifiedDataset` with the control's split-relevant
+  arguments). The control's `train_unified.py` passed no `--split-dir`, and
+  its data root holds no split file. So `_load_tile_list` takes every `*.npz`
+  in the data root and puts it in validation when
+  `int(md5(file name)) % 100 < 10`, otherwise in training; the label-dir gate
+  then drops tiles without a sidecar. Each tile's side depends on its own
+  name only, so the split is reproducible from the files. A `tiles/`
+  subdirectory, which would become the loader's tile root, is refused, and
+  so is a split file the control's loader did not see.
 - The number of training tiles must lie in 7049–7055, the range the
   control's pinned training log admits. Its epoch-1 learning rate,
   6.659108087679517e-05, is the decoder's 1e-4 ramped over warmup:
@@ -215,7 +222,8 @@ JSON fields. Every artifact record contains `path` and a reviewed full
 | `frac_dir` | Original Trädslag fraction root |
 
 The cohort is the control's resolved membership: the tiles its loader
-admitted from the data root's split files and the R4 label sidecars.
+admitted from the data root by the filename-hash split and the R4 label
+sidecars.
 `prepare` refuses any other cohort, and a training count outside the
 range the control's training log admits (above). The control did not log
 its tiles and its pod is gone, so that range is the only check against the
