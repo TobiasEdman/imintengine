@@ -16,8 +16,8 @@
 # Writes: /cephfs/r5/2026-12-10/evaluate-r5/ only, create-only. The log line
 # "evaluate-r5 output ... sha256 <hex>" gives /cephfs/r5/2026-12-10/evaluate-r5/record/record.json's sha256 for the next step.
 #
-# Pinned 2026-12-10 (task 0191): the image build-pipeline-images published and
-# signed for 4506731 (#188's merge, run 48585328690), and that commit.
+# Re-pinned 2026-12-13 (task 0193): the image build-pipeline-images published and
+# signed for 398f465 (#190's fix, run 49151077592), and that commit.
 # Not applied by the author:
 #   kubectl --context ice create --dry-run=server -f <this file>
 apiVersion: batch/v1
@@ -43,7 +43,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: run
-          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:9fc8d622edbbb7bf90cce270a83639ef640ae51a3f9083a2b0ac8ae6688c48d0
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:d085505256ec90ac466f356a6a308d35e4c5eb5ee7304054bda0dfd2fc9be41a
           imagePullPolicy: IfNotPresent
           command: ["bash", "-c"]
           args:
@@ -88,8 +88,8 @@ spec:
           env:
             # The image again, and the commit baked into it, for the preflight;
             # then each bound file and the sha256 its producing step printed.
-            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:9fc8d622edbbb7bf90cce270a83639ef640ae51a3f9083a2b0ac8ae6688c48d0"}
-            - {name: SOURCE_GIT_SHA, value: 45067318e7331ab86aac5514a542f17f05e655f7}
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:d085505256ec90ac466f356a6a308d35e4c5eb5ee7304054bda0dfd2fc9be41a"}
+            - {name: SOURCE_GIT_SHA, value: 398f46525171c6967f6bc9e4452719f3cee5800d}
             - {name: BUNDLE, value: /cephfs/r5/2026-12-10/prepare/bundle/manifest.json}
             - {name: BUNDLE_SHA256, value: REPLACE_WITH_BUNDLE_SHA256}
             - {name: TRAINED, value: /cephfs/r5/2026-12-10/train/run/manifest.json}
