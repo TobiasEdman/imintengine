@@ -22,9 +22,9 @@ step printed. Every R5 script also re-verifies those bytes itself.
 
 ## Pinning and filling the placeholders
 
-1. The image and source are pinned to #188's merge `4506731` and the image
-   build-pipeline-images published and signed for it (run 48585328690,
-   `sha256:9fc8d622…48d0`).
+1. The image and source are pinned to `398f465` (#190) and the image
+   build-pipeline-images published and signed for it (run 49151077592,
+   `sha256:d0855052…e41a`).
 2. Run the steps in order. Each step's log ends with
    `<step> output <path> sha256 <hex>`. Copy that `<hex>` into the matching
    placeholder of every later step before creating it:
