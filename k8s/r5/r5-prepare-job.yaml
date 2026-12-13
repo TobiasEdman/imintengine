@@ -2,9 +2,10 @@
 # R5 TESSERA pilot (docs/experiments/r5_tessera_pilot.md; Tobias's go to
 # train, 2026-12-10), step 1 of 7: prepare. CPU only.
 #
-# Writes the control's loader membership as the cohort JSON (the data root's
-# split files ∩ tiles present ∩ R4 label sidecars, computed by
-# r5_tessera_pilot.control_cohort over scripts/im023_retrain.py's PATHS), an
+# Writes the control's loader membership as the cohort JSON (every *.npz in
+# the data root split by md5(file name) % 100 < 10 into validation, then the
+# R4 label-sidecar gate: r5_tessera_pilot.control_cohort runs the loader over
+# scripts/im023_retrain.py's PATHS), an
 # inputs JSON binding every reviewed input by path and full sha256, then runs
 # `r5_tessera_pilot.py prepare`. prepare refuses anything it cannot bind: the
 # roots, the cohort, its 7049..7055 training-tile range, the survey years.
