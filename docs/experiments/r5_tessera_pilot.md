@@ -88,6 +88,11 @@ Caveats, to report with any result:
 - R5 changes crop labels on 2018 and 2022 training tiles only. The
   comparison with the control measures that change, not a crop treatment of
   the whole cohort.
+- Training and validation tiles with a TESSERA defect stay in the cohort, as
+  they were for the control, and get no crop relabel (below). On ice that is
+  66 all-zero training tiles, 31 from 2018 and 35 from 2022, which keep
+  their LPIS crop labels, plus one unreadable training tile and 5 all-zero
+  validation tiles.
 
 ## Training exposure
 
@@ -144,7 +149,8 @@ not rerun or change its experiment.
   error.
 
 Only already-crop pixels (classes 11..21) in the 504×504 centre window of each
-512×512 training label of a LUCAS survey year are replaced. `label_mask` contains raw SJV crop
+512×512 training label of a LUCAS survey year without a TESSERA defect are
+replaced. `label_mask` contains raw SJV crop
 codes, not Boolean validity; it remains byte-identical metadata. Forest,
 background, crop/non-crop boundaries, border pixels and all other sidecar
 arrays remain identical. Fraction sidecars stay separately
@@ -198,6 +204,20 @@ let the inputs pass. The guards in `prepare`:
   property of the control's cohort, since the control reads no LUCAS, so no
   policy can relax it: otherwise the head could fit on a non-LUCAS-year
   tile. `produce` repeats the check before it fits the head.
+- **TESSERA defects: report** (Tobias, 2026-12-14). On training and
+  validation tiles, an unreadable or missing embedding, an all-zero one, a
+  `has_tessera` other than 1, another `tessera_source`, an unresolved year or
+  a `tessera_year` other than the tile's is counted per condition and year
+  and listed in the bundle. The tile stays in the cohort, as it did for the
+  control: its loader feeds the zeros or substitutes the next tile for an
+  unreadable one. Such a tile gets no crop relabel; its sidecar is a byte
+  copy of the control's, like a non-LUCAS-year tile, and the runner checks
+  both kinds of copy. LUCAS rows on a defect tile are left out of the crop
+  head's fit (counted per year), because their features would come from no
+  embedding. Still refused: a wrong shape or non-finite values on any tile,
+  which the control never trained on; any defect on a protected holdout
+  tile; and an unreadable or missing embedding on a validation tile, which
+  the evaluator reads.
 
 The old all-backbone crop split is not rebuilt: its immutable point identities
 are reused, while a new inventory records the promoted embedding bytes.

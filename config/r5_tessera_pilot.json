@@ -35,7 +35,7 @@
   },
   "treatment": {
     "base_labels": "the control's labels: R4's forest-distilled sidecars (/cephfs/distill/tessera_r2), unchanged",
-    "replace_where": "label in 11..21, within the centre crop, on training tiles of a LUCAS survey year",
+    "replace_where": "label in 11..21, within the centre crop, on training tiles of a LUCAS survey year without a TESSERA defect",
     "preserve": "all other label pixels, every other sidecar key, fraction targets",
     "validation_labels": "the control's labels for both arms (byte-identical copies in R5's label directory)"
   },
@@ -253,5 +253,24 @@
     "size": 1606,
     "sha256": "87f7166fd5872839c3c69956ce22c0b60701faf3dde9b98750144a69aa6c14fb",
     "evidence": "icekube's data root: 1,606 bytes, modified 2026-07-21, before the control trained on 2026-11-06. The same bytes are on ice (checked 2026-12-13; sha256 equal on icekube, locally and on ice)."
+  },
+  "tessera_defects": {
+    "decision": "Tobias 2026-12-14: TESSERA defects on training and validation tiles are report-only. R5 trains on the control's cohort as it is: the loader feeds zeros, or substitutes the next tile for an unreadable one, as it did for the control. A tile with a defect gets no crop relabel: its label sidecar is a byte copy of the control's, like a non-LUCAS-year tile.",
+    "reported": [
+      "unreadable",
+      "missing_key",
+      "all_zero",
+      "has_tessera",
+      "tessera_source",
+      "year_unresolved",
+      "tessera_year"
+    ],
+    "refused": [
+      "a wrong shape or non-finite values on any tile (the control never trained on such a tile)",
+      "any defect on a protected holdout tile",
+      "an unreadable or missing embedding on a validation tile (the evaluator reads it)"
+    ],
+    "head_rows": "LUCAS rows on a defect tile are left out of the crop head's fit; the bundle counts them per year",
+    "ice_2026_12_14": "cohort ad65b2ac…: train 67/7052 with a defect (66 all-zero: 31 in 2018, 35 in 2022; 1 unreadable, year unresolved), val 5/822 all-zero, holdout 0/617. The 66 all-zero training tiles keep their LPIS crop labels."
   }
 }
