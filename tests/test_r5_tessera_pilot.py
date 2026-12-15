@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import zipfile
 
 import numpy as np
 import pandas as pd
@@ -146,14 +147,19 @@ def bucket(file_name: str) -> int:
     return int(hashlib.md5(file_name.encode()).hexdigest(), 16) % 100
 
 
-def save_tile(path: Path, index: int, **changes) -> None:
+def save_tile(path: Path, index: int, *, drop: tuple[str, ...] = (), **changes) -> None:
     rng = np.random.default_rng(42 + index)
     payload = dict(tessera=rng.normal(size=(128, 64, 64)).astype(np.float16),
                    tessera_source=pilot.TESSERA_SOURCE, has_tessera=1,
                    tessera_year=2022, year=2022, has_frame_2016=1,
                    easting=index * 10000, northing=0,
                    spectral=np.ones((24, 64, 64), np.float32) * 0.1)
-    np.savez_compressed(path, **(payload | changes))
+    np.savez_compressed(path, **{key: value for key, value in (payload | changes).items() if key not in drop})
+
+
+def truncated_npz(path: Path) -> None:
+    """An archive cut short: np.load raises BadZipFile, as for a file it cannot open."""
+    path.write_bytes(path.read_bytes()[:-100])
 
 
 def reprepare(inputs: dict, tmp_path: Path, name: str, **changes) -> dict:
@@ -500,7 +506,7 @@ def test_survey_years_must_be_the_declared_lucas_years(prepared, tmp_path, monke
     ("source", "tessera_source"), ("empty", "all_zero"), ("year", "tessera_year"),
     ("flag", "has_tessera"), ("missing", "missing_key"), ("unreadable", "unreadable"),
 ])
-def test_tessera_defects_are_reported_on_student_tiles_and_refused_on_holdout(prepared, change, defect):
+def test_tessera_defects_are_reported_on_train_and_val_tiles_and_refused_on_holdout(prepared, change, defect):
     """Tobias 2026-12-14: report on training and validation tiles, refuse on holdout tiles."""
     _, _, manifest = prepared
     path = Path(manifest["inventory"]["synthetic_train1"]["tile"]["path"])
@@ -516,20 +522,19 @@ def test_tessera_defects_are_reported_on_student_tiles_and_refused_on_holdout(pr
         payload["has_tessera"] = 0
     elif change == "missing":
         del payload["tessera"]
+    np.savez_compressed(path, **payload)
     if change == "unreadable":
-        path.write_bytes(b"not an npz")
-    else:
-        np.savez_compressed(path, **payload)
-    bbox, failed, year, defects = pilot.validate_tile(path, training=True, student=True, crop_years=set())
+        truncated_npz(path)
+    bbox, failed, year, defects = pilot.validate_tile(path, kind="train", crop_years=set())
     assert defects == [defect] and failed == []
     assert (bbox is None, year is None) == ((True, True) if change == "unreadable" else (False, False))
-    with pytest.raises(ValueError, match="lacks complete promoted Tessera v2 embeddings"):
-        pilot.validate_tile(path, training=False, student=False, crop_years=set())   # holdout
+    with pytest.raises(ValueError, match=f"lacks complete promoted Tessera v2 embeddings: {defect}"):
+        pilot.validate_tile(path, kind="holdout", crop_years=set())
     if defect in pilot.UNREADABLE_DEFECTS:   # the evaluator reads every validation tile
         with pytest.raises(ValueError, match=defect):
-            pilot.validate_tile(path, training=False, student=True, crop_years=set())
+            pilot.validate_tile(path, kind="val", crop_years=set())
     else:
-        assert pilot.validate_tile(path, training=False, student=True, crop_years=set())[3] == [defect]
+        assert pilot.validate_tile(path, kind="val", crop_years=set())[3] == [defect]
 
 
 @pytest.mark.parametrize("change", ["shape", "nonfinite"])
@@ -541,21 +546,45 @@ def test_a_wrong_shape_or_nonfinite_embedding_refuses_everywhere(prepared, chang
     if change == "nonfinite":
         tessera[0, 0, 0] = np.nan
     save_tile(path, 0, tessera=tessera)
-    for training, student in ((True, True), (False, True), (False, False)):
+    for kind in pilot.TILE_KINDS:
         with pytest.raises(ValueError, match="wrong shape or non-finite"):
-            pilot.validate_tile(path, training=training, student=student, crop_years=set())
+            pilot.validate_tile(path, kind=kind, crop_years=set())
+
+
+def test_an_archive_that_opens_but_whose_embedding_cannot_be_read_refuses_everywhere(prepared):
+    """Only a file that does not open is unreadable: the control's loader read the
+    embedding outside its substitution, so it would have failed on this one."""
+    _, _, manifest = prepared
+    path = Path(manifest["inventory"]["synthetic_train1"]["tile"]["path"])
+    tessera = np.empty(2, object)
+    tessera[:] = [1, 2]
+    save_tile(path, 0, tessera=tessera)
+    for kind in pilot.TILE_KINDS:
+        with pytest.raises(ValueError, match="allow_pickle"):
+            pilot.validate_tile(path, kind=kind, crop_years=set())
+
+
+def test_a_file_that_is_no_archive_refuses_and_an_unknown_kind_refuses(prepared):
+    """np.load's pickle refusal is not an unreadable archive: it surfaces."""
+    _, _, manifest = prepared
+    path = Path(manifest["inventory"]["synthetic_train1"]["tile"]["path"])
+    with pytest.raises(ValueError, match="unknown tile kind"):
+        pilot.validate_tile(path, kind="student", crop_years=set())
+    path.write_bytes(b"not an npz")
+    with pytest.raises(ValueError, match="allow_pickle"):
+        pilot.validate_tile(path, kind="train", crop_years=set())
 
 
 def test_validate_tile_counts_training_checks_and_refuses_other_tiles(prepared):
     _, _, manifest = prepared
     path = Path(manifest["inventory"]["synthetic_train1"]["tile"]["path"])
     save_tile(path, 0, has_frame_2016=0)
-    assert pilot.validate_tile(path, training=True, student=True, crop_years={2022})[1:] == (
-        ["frame_2016"], 2022, [])
-    assert pilot.validate_tile(path, training=False, student=False, crop_years=set())[1:] == ([], 2022, [])
-    for training in (True, False):
+    assert pilot.validate_tile(path, kind="train", crop_years={2022})[1:] == (["frame_2016"], 2022, [])
+    for kind in ("val", "holdout"):
+        assert pilot.validate_tile(path, kind=kind, crop_years=set())[1:] == ([], 2022, [])
+    for kind in pilot.TILE_KINDS:
         with pytest.raises(ValueError, match="crop year"):
-            pilot.validate_tile(path, training=training, student=training, crop_years={2021})
+            pilot.validate_tile(path, kind=kind, crop_years={2021})
 
 
 def train_side_name(prefix: str) -> str:
@@ -566,13 +595,10 @@ def train_side_name(prefix: str) -> str:
     return f"{prefix}{index}"
 
 
-def add_student_tile(inputs: dict, name: str, index: int, *, raw: bytes | None = None, **changes) -> None:
+def add_student_tile(inputs: dict, name: str, index: int, **changes) -> None:
     """A training tile with the control's label and fraction sidecars, like the fixture's."""
     data, labels, fracs = (Path(inputs[key]) for key in ("data_dir", "label_dir", "frac_dir"))
-    if raw is None:
-        save_tile(data / f"{name}.npz", index, **changes)
-    else:
-        (data / f"{name}.npz").write_bytes(raw)
+    save_tile(data / f"{name}.npz", index, **changes)
     label = np.full((64, 64), 11, np.uint8)
     label[20:24] = 2
     np.savez_compressed(labels / f"{name}.npz", label=label, parcel_area_ha=np.ones((64, 64), np.float32),
@@ -586,7 +612,8 @@ def test_defect_training_tiles_are_reported_and_copied_not_relabelled(prepared, 
     inputs, _, _ = prepared
     zero, broken = train_side_name("synthetic_zero"), train_side_name("synthetic_broken")
     add_student_tile(inputs, zero, 5, tessera=np.zeros((128, 64, 64), np.float16))
-    add_student_tile(inputs, broken, 6, raw=b"not an npz")
+    add_student_tile(inputs, broken, 6)
+    truncated_npz(Path(inputs["data_dir"]) / f"{broken}.npz")
     monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (5, 5))
     cohort = write_cohort(tmp_path, "defects", ["synthetic_train1", "synthetic_hold", "synthetic_2023", zero, broken],
                           ["synthetic_val19"])
@@ -647,6 +674,89 @@ def test_head_rows_on_a_defect_tile_are_left_out_of_the_head(prepared, tmp_path)
     with pytest.raises(ValueError, match="once rows on TESSERA-defect tiles are left out"):
         reprepare(inputs, tmp_path, "refused")
     assert not (tmp_path / "refused").exists()
+
+
+def with_truth(inputs: dict, tmp_path: Path, name: str, *, head: pd.DataFrame | None = None,
+               protected: pd.DataFrame | None = None) -> dict:
+    """The inputs with a crop freeze and source index that carry extra head or protected rows."""
+    old, frozen = Path(inputs["crop_freeze"]["path"]).parent, tmp_path / f"frozen_{name}"
+    frozen.mkdir()
+    source = pd.read_parquet(inputs["source_index"]["path"])
+    for extra, index_name in ((head, pilot.INDEX_NAME), (protected, pilot.VALIDATOR_HOLDOUT_INDEX_NAME)):
+        frame = pd.read_parquet(old / index_name)
+        if extra is not None:
+            frame = pd.concat([frame, extra.drop(columns="Year")], ignore_index=True)
+            source = pd.concat([source, extra], ignore_index=True)
+        frame.to_parquet(frozen / index_name, index=False)
+    (frozen / "manifest.json").write_text(json.dumps({"artifacts": {
+        index_name: pilot.identity(frozen / index_name)["sha256"]
+        for index_name in (pilot.INDEX_NAME, pilot.VALIDATOR_HOLDOUT_INDEX_NAME)}}))
+    source.to_parquet(tmp_path / f"source_{name}.parquet", index=False)
+    return {**inputs, "crop_freeze": pilot.identity(frozen / "manifest.json"),
+            "source_index": pilot.identity(tmp_path / f"source_{name}.parquet")}
+
+
+@pytest.mark.parametrize("change, truth_year, message", [
+    ("all_zero", 2022, "lacks complete promoted Tessera v2 embeddings: all_zero"),
+    ("tessera_year", 2018, "lacks complete promoted Tessera v2 embeddings: tessera_year"),
+    (None, 2018, "LUCAS crop year and tile year differ"),
+])
+def test_a_holdout_tile_in_the_validation_split_is_checked_as_holdout(prepared, tmp_path, change, truth_year,
+                                                                      message):
+    """The loader's split may put a holdout tile in validation: its defects and truth years still refuse."""
+    inputs, _, _ = prepared
+    assert bucket("synthetic_val19.npz") < 10
+    sound = with_truth(inputs, tmp_path, "sound", protected=rows("synthetic_val19", 300))
+    assert reprepare(sound, tmp_path, "sound_bundle")["splits"]["val"] == ["synthetic_val19"]
+    bound = with_truth(inputs, tmp_path, "bound", protected=rows("synthetic_val19", 300, year=truth_year))
+    path = Path(inputs["data_dir"]) / "synthetic_val19.npz"
+    if change == "all_zero":
+        save_tile(path, 2, tessera=np.zeros((128, 64, 64), np.float16))
+    elif change == "tessera_year":
+        save_tile(path, 2, tessera_year=2021)
+    with pytest.raises(ValueError, match=message):
+        reprepare(bound, tmp_path, "refused")
+    assert not (tmp_path / "refused").exists()
+
+
+@pytest.mark.parametrize("change", ["unreadable", "missing_key"])
+def test_prepare_refuses_an_unreadable_or_missing_embedding_on_a_validation_tile(prepared, tmp_path, change):
+    """The evaluator reads every validation tile (accepted by Tobias, 2026-12-14)."""
+    inputs, _, _ = prepared
+    path = Path(inputs["data_dir"]) / "synthetic_val19.npz"
+    if change == "unreadable":
+        truncated_npz(path)
+    else:
+        save_tile(path, 2, drop=("tessera",))
+    with pytest.raises(ValueError, match=f"lacks complete promoted Tessera v2 embeddings: {change}"):
+        reprepare(inputs, tmp_path, "refused")
+    assert not (tmp_path / "refused").exists()
+
+
+@pytest.mark.parametrize("defect", ["all_zero", "year_unresolved"])
+def test_head_rows_on_a_defect_tile_are_excluded_and_counted(prepared, tmp_path, monkeypatch, defect):
+    """A second training tile carries all 11 crops; on a defect it leaves the head and is
+    counted, and an unresolved year does not trip the crop-year check."""
+    inputs, _, _ = prepared
+    extra = train_side_name("synthetic_head")
+    change = {"tessera": np.zeros((128, 64, 64), np.float16)} if defect == "all_zero" else {"drop": ("year",)}
+    add_student_tile(inputs, extra, 5, **change)
+    monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (4, 4))
+    bound = with_truth(inputs, tmp_path, "head", head=rows(extra, 200))
+    cohort = write_cohort(tmp_path, "head", ["synthetic_train1", "synthetic_hold", "synthetic_2023", extra],
+                          ["synthetic_val19"])
+    manifest = reprepare({**bound, "cohort": cohort}, tmp_path, "excluded")
+    assert manifest["tessera_defects"]["tiles"]["train"][defect] == [extra]
+    assert manifest["counts"]["head_rows_excluded_on_tessera_defects"] == {"2022": 11}
+    assert manifest["counts"]["head_rows_by_year"] == {"2022": 11}
+    head = pd.read_parquet(manifest["indices"]["train.parquet"]["path"])
+    assert set(head.tile_name) == {"synthetic_train1"}
+
+
+def test_declared_tessera_defects_are_the_codes():
+    declared = json.loads((ROOT / "config/r5_tessera_pilot.json").read_text())["tessera_defects"]
+    assert declared["reported"] == list(pilot.REPORTED_DEFECTS)
+    assert pilot.UNREADABLE_ERRORS == (OSError, EOFError, zipfile.BadZipFile)
 
 
 def test_real_cpu_extraction_fit_dense_overlay_readback(prepared, tmp_path):

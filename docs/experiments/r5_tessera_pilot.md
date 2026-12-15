@@ -89,10 +89,10 @@ Caveats, to report with any result:
   comparison with the control measures that change, not a crop treatment of
   the whole cohort.
 - Training and validation tiles with a TESSERA defect stay in the cohort, as
-  they were for the control, and get no crop relabel (below). On ice that is
-  66 all-zero training tiles, 31 from 2018 and 35 from 2022, which keep
-  their LPIS crop labels, plus one unreadable training tile and 5 all-zero
-  validation tiles.
+  they were for the control, and get no crop relabel (below). On ice 67
+  training tiles keep their LPIS crop labels this way: 66 all-zero (31 from
+  2018, 35 from 2022) and one 2018 tile whose complete embedding was never
+  promoted to v2 (no `tessera_source`). 5 validation tiles are all-zero.
 
 ## Training exposure
 
@@ -162,6 +162,9 @@ pseudo-labels are produced; both arms validate against the control's labels.
 `backbone=tessera_v1` is the registry architecture name. The data contract is
 **`tessera_source=geotessera-0.10.2`**, with valid nonempty `(128,512,512)` arrays,
 positive presence flags and exact embedding/spectral/label year agreement.
+Holdout tiles must meet all of it. On training and validation tiles a
+departure is reported instead (TESSERA defects, below), but shape and
+finiteness hold for every embedding that is read.
 Geometry uses the shared bbox resolver; no missing geometry is silently accepted.
 
 **A refusal means stop, never filter.** No guard drops a tile or a point to
@@ -205,19 +208,28 @@ let the inputs pass. The guards in `prepare`:
   policy can relax it: otherwise the head could fit on a non-LUCAS-year
   tile. `produce` repeats the check before it fits the head.
 - **TESSERA defects: report** (Tobias, 2026-12-14). On training and
-  validation tiles, an unreadable or missing embedding, an all-zero one, a
+  validation tiles, an unreadable file (one that does not open as an archive:
+  `np.load` raises `OSError`, `EOFError` or `BadZipFile`), a missing
+  embedding, an all-zero one, a
   `has_tessera` other than 1, another `tessera_source`, an unresolved year or
   a `tessera_year` other than the tile's is counted per condition and year
   and listed in the bundle. The tile stays in the cohort, as it did for the
   control: its loader feeds the zeros or substitutes the next tile for an
   unreadable one. Such a tile gets no crop relabel; its sidecar is a byte
   copy of the control's, like a non-LUCAS-year tile, and the runner checks
-  both kinds of copy. LUCAS rows on a defect tile are left out of the crop
-  head's fit (counted per year), because their features would come from no
-  embedding. Still refused: a wrong shape or non-finite values on any tile,
-  which the control never trained on; any defect on a protected holdout
-  tile; and an unreadable or missing embedding on a validation tile, which
-  the evaluator reads.
+  both kinds of copy. Tobias named all-zero and unreadable tiles; the rule
+  covers every reported defect, because the embedding is then absent, zero
+  or not trusted. On ice this matters for one tile: the 2018 tile without
+  `tessera_source`, which the first count, run as uid 2000, could not open
+  (it is mode 0640, owned by uid 0; the R5 Jobs run as uid 0).
+  LUCAS rows on a defect tile are left out of the crop head's fit (counted
+  per year), for the same reason. Still refused: a wrong shape or
+  non-finite values on any tile, which the control never trained on; an
+  archive that opens but whose embedding cannot be read, which the
+  control's loader would have failed on; any defect on a protected holdout
+  tile, which is checked as holdout even when the loader's split also puts
+  it in validation; and an unreadable or missing embedding on a validation
+  tile, which the evaluator reads.
 
 The old all-backbone crop split is not rebuilt: its immutable point identities
 are reused, while a new inventory records the promoted embedding bytes.

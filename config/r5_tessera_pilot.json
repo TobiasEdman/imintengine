@@ -255,7 +255,9 @@
     "evidence": "icekube's data root: 1,606 bytes, modified 2026-07-21, before the control trained on 2026-11-06. The same bytes are on ice (checked 2026-12-13; sha256 equal on icekube, locally and on ice)."
   },
   "tessera_defects": {
-    "decision": "Tobias 2026-12-14: TESSERA defects on training and validation tiles are report-only. R5 trains on the control's cohort as it is: the loader feeds zeros, or substitutes the next tile for an unreadable one, as it did for the control. A tile with a defect gets no crop relabel: its label sidecar is a byte copy of the control's, like a non-LUCAS-year tile.",
+    "decision": "Tobias 2026-12-14: TESSERA defects on training and validation tiles are report-only. R5 trains on the control's cohort as it is: the loader feeds zeros, or substitutes the next tile for an unreadable one, as it did for the control. A tile with all-zero or unreadable tessera gets no crop relabel: its label sidecar is a byte copy of the control's, like a non-LUCAS-year tile.",
+    "no_relabel": "every reported defect withholds the relabel (an absent, zero or untrusted embedding); Tobias named all-zero and unreadable. On ice it matters for one tile: the 2018 tile without tessera_source",
+    "unreadable": "the file does not open as an archive: np.load raises OSError, EOFError or BadZipFile, as when the control's loader substituted the next tile",
     "reported": [
       "unreadable",
       "missing_key",
@@ -267,10 +269,11 @@
     ],
     "refused": [
       "a wrong shape or non-finite values on any tile (the control never trained on such a tile)",
-      "any defect on a protected holdout tile",
-      "an unreadable or missing embedding on a validation tile (the evaluator reads it)"
+      "an archive that opens but whose embedding cannot be read (the control's loader would have failed)",
+      "any defect on a protected holdout tile, also when the loader's split puts it in validation",
+      "an unreadable or missing embedding on a validation tile (the evaluator reads it; Tobias accepted 2026-12-14)"
     ],
-    "head_rows": "LUCAS rows on a defect tile are left out of the crop head's fit; the bundle counts them per year",
-    "ice_2026_12_14": "cohort ad65b2ac…: train 67/7052 with a defect (66 all-zero: 31 in 2018, 35 in 2022; 1 unreadable, year unresolved), val 5/822 all-zero, holdout 0/617. The 66 all-zero training tiles keep their LPIS crop labels."
+    "head_rows": "LUCAS rows on a defect tile are left out of the crop head's fit; the bundle counts them per year (Tobias accepted 2026-12-14)",
+    "ice_2026_12_14": "cohort ad65b2ac…: train 67/7052 with a defect (66 all-zero: 31 in 2018, 35 in 2022; 1 from 2018 with a complete (128,512,512) finite embedding, has_tessera 1 and tessera_year 2018 but no tessera_source and no tessera_v1, i.e. never promoted), val 5/822 all-zero, holdout 0/617. All 67 training tiles keep their LPIS crop labels. The first count reported the 2018 tile as unreadable: it ran as uid 2000, and the file is mode 0640 owned by uid 0; the R5 Jobs run as uid 0 and read it."
   }
 }
