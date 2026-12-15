@@ -13,7 +13,7 @@
 # Before the model interpreter: the image's fail-closed runtime preflight and
 # a check that every reviewed input exists with its sha256.
 #
-# Runtime: the sealed crop-distill image of #188's merge, model interpreter.
+# Runtime: the sealed crop-distill image pinned below, model interpreter.
 #
 # Writes: /cephfs/r5/2026-12-10b/prepare/ only (cohort.json, inputs.json and the
 # create-only bundle/). The log line "prepare output ... sha256 <hex>" gives
