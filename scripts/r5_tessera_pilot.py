@@ -215,13 +215,19 @@ def exclude_protected(distill: pd.DataFrame, holdout: pd.DataFrame,
 
 
 def tile_bbox(path: Path) -> dict | None:
-    """A tile's EPSG:3006 footprint, or None when it does not open (UNREADABLE_ERRORS)."""
+    """A tile's EPSG:3006 footprint, or None when it does not open (UNREADABLE_ERRORS).
+
+    A readable tile without geometry refuses, as in validate_tile.
+    """
     try:
         tile = np.load(path, allow_pickle=False)
     except UNREADABLE_ERRORS:
         return None
     with tile:
-        return resolve_tile_bbox(name=path.stem, tile=TileConfig(size_px=TILE_SIZE), npz_data=tile)
+        bbox = resolve_tile_bbox(name=path.stem, tile=TileConfig(size_px=TILE_SIZE), npz_data=tile)
+    if bbox is None:
+        raise ValueError("tile lacks geometry for spatial partition validation")
+    return bbox
 
 
 def year_key(entry: dict) -> str:

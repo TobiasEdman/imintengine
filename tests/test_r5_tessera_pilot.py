@@ -478,8 +478,9 @@ def test_spatial_counts_are_independent_of_tile_name_and_year():
     assert pilot.protected_in_training_footprints(["train"], points, inventory).tolist() == [True, False]
     # A pixel centre exactly on the east and north edges is inside: the bounds are inclusive.
     inventory["edge"] = {"bbox_3006": {"west": 5065, "east": 5705, "south": 4535, "north": 5175}}
-    corner = pd.DataFrame({"tile_name": ["edge"], "row": [5], "col": [5]})
-    assert pilot.protected_in_training_footprints(["train"], corner, inventory).tolist() == [True]
+    inventory["low_edge"] = {"bbox_3006": {"west": -55, "east": 585, "south": -585, "north": 55}}
+    corners = pd.DataFrame({"tile_name": ["edge", "low_edge"], "row": [5, 5], "col": [5, 5]})
+    assert pilot.protected_in_training_footprints(["train"], corners, inventory).tolist() == [True, True]
     assert pilot.protected_in_training_footprints([], points, inventory).tolist() == [False, False]
 
 
@@ -874,6 +875,34 @@ def test_teacher_and_evaluations_require_the_controls_aux_order(prepared, tmp_pa
                         **bind_control(monkeypatch, other, completed_log(other.parent)))
     with pytest.raises(ValueError, match="control's ordered aux channels"):
         pilot.produce(rebound, tmp_path / "produced", "cpu")
+
+
+def test_control_footprints_include_tiles_r5_leaves_out(prepared, tmp_path, monkeypatch):
+    """synthetic_other_year is a control training tile that R5 leaves out (it shares point IDs
+    with the protected set) and that prepare never inventories: its footprint comes from
+    tile_bbox. Placed over synthetic_val19's protected points, it puts them inside the
+    control's footprints only; truncated, it has no footprint and is counted."""
+    inputs, _, _ = prepared
+    assert bucket("synthetic_other_year.npz") >= 10   # the loader's training side
+    add_student_tile(inputs, "synthetic_other_year", 2)   # same place as synthetic_val19
+    monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (4, 4))
+    bound = with_truth(inputs, tmp_path, "val_points", protected=rows("synthetic_val19", 300))
+    cohort = write_cohort(tmp_path, "other_year", ["synthetic_train1", "synthetic_hold", "synthetic_2023",
+                                                   "synthetic_other_year"], ["synthetic_val19"])
+    manifest = reprepare({**bound, "cohort": cohort}, tmp_path, "control_counts")
+    assert "synthetic_other_year" in manifest["forbidden_tiles"]
+    assert "synthetic_other_year" not in manifest["inventory"]
+    assert manifest["counts"]["protected_points_in_training_footprints"] == 0
+    assert manifest["counts"]["protected_points_in_control_training_footprints"] == 22
+    assert manifest["counts"]["control_training_tiles_without_footprint"] == 0
+    truncated_npz(Path(inputs["data_dir"]) / "synthetic_other_year.npz")
+    manifest = reprepare({**bound, "cohort": cohort}, tmp_path, "control_counts_truncated")
+    assert manifest["counts"]["protected_points_in_control_training_footprints"] == 11
+    assert manifest["counts"]["control_training_tiles_without_footprint"] == 1
+    save_tile(Path(inputs["data_dir"]) / "synthetic_other_year.npz", 2, drop=("easting", "northing"))
+    with pytest.raises(ValueError, match="lacks geometry"):
+        reprepare({**bound, "cohort": cohort}, tmp_path, "refused")
+    assert not (tmp_path / "refused").exists()
 
 
 def test_evaluation_scores_every_protected_point_and_the_clean_subset(prepared, tmp_path):
