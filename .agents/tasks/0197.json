@@ -2,9 +2,12 @@
   "id": "0197",
   "subject": "Render Kvarn's training area: TESSERA R4 land cover 2017-2025 and terrain layers",
   "description": "Tobias, 2026-12-15: scope the whole Kvarn training area and run it (FOI-R--5717--SE mobility maps lack land cover, moisture and forest data). Generalize render_fire_tessera_years.py to area specs (the fire scope stays byte-identical), add config/lclu/kvarn.json (OSM way 495908363 box, 12 windows), scripts/render_area_layers.py (SKS grunddata, Tradhojd, markfukt, GLO-30, stems/spacing) and k8s/kvarn-tessera-render-job.yaml (icekube, CPU). A local demo page follows and is not published. Not in scope: ground-model parameters, vehicle simulation, publishing.",
-  "status": "pending",
+  "status": "claimed",
   "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
   "branch": "agent/te/claude/kvarn-render",
   "created_at": "2026-12-15T21:52:07Z",
-  "updated_at": "2026-12-15T21:52:07Z"
+  "updated_at": "2026-12-15T21:52:13Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-15T21:52:13Z"
 }
