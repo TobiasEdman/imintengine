@@ -120,7 +120,7 @@
   ],
   "queue_integration": "none",
   "refusals": "a refusal means stop, never filter: no guard drops a tile or a point to let the inputs pass",
-  "holdout_protection": "refuse if any protected crop point lies inside a training-tile footprint, whatever its name or year; Tobias decides what happens if it fires",
+  "holdout_protection": "Tobias 2026-12-15: report. A protected crop point inside any training-tile footprint, whatever its name or year, is flagged in holdout.parquet, listed and counted per year in the bundle, and scored. Crop accuracy is reported on all protected points (the fixed criterion) and on those outside every training footprint (reported beside it). The outside points must cover all 11 crops. Ice 2026-12-15: 246 of 1,064 inside (238 from 2022, 8 from 2018; none in a training tile of its own year).",
   "train_val_footprint_overlap": "reported as a count, not refused: the control's split has the same",
   "training_tile_checks": {
     "frame_2016": {

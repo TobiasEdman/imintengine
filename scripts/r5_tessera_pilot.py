@@ -83,7 +83,7 @@ TREATMENT_ARM = "r5"
 # the control was trained by IM-023; R5's recipe is checked against it in run_r5_tessera.
 EVALUATION_IDENTITY_FIELDS = (
     "protocol_sha256", "runtime_sha256", "vocabulary_sha256",
-    "crop_keys_sha256", "crop_truth_sha256", "lulc_samples_sha256",
+    "crop_keys_sha256", "crop_clean_keys_sha256", "crop_truth_sha256", "lulc_samples_sha256",
     "lulc_masks_sha256", "lulc_labels_sha256", "evaluation_inputs_sha256",
 )
 
@@ -342,11 +342,11 @@ def train_val_overlaps(train: list[str], val: list[str], inventory: dict) -> int
                    for point, found in zip(train_centers, candidates)))
 
 
-def protected_points_in_training(train: list[str], holdout: pd.DataFrame, inventory: dict) -> int:
-    """Protected crop points inside any training-tile footprint, whatever its name or year."""
+def protected_in_training_footprints(train: list[str], holdout: pd.DataFrame, inventory: dict) -> np.ndarray:
+    """Per protected crop point: inside any training-tile footprint, whatever its name or year."""
     from scipy.spatial import cKDTree
     if not train or holdout.empty:
-        return 0
+        return np.zeros(len(holdout), bool)
     gsd = TileConfig(size_px=TILE_SIZE).gsd_m
     boxes = np.asarray([[b["west"], b["south"], b["east"], b["north"]]
                         for b in (inventory[name]["bbox_3006"] for name in train)], dtype=float)
@@ -357,8 +357,8 @@ def protected_points_in_training(train: list[str], holdout: pd.DataFrame, invent
     ])
     half = float(np.max(boxes[:, 2:] - boxes[:, :2])) / 2
     candidates = cKDTree((boxes[:, :2] + boxes[:, 2:]) / 2).query_ball_point(points, r=half, p=np.inf)
-    return int(sum(any(boxes[i, 0] <= x <= boxes[i, 2] and boxes[i, 1] <= y <= boxes[i, 3] for i in found)
-                   for (x, y), found in zip(points, candidates)))
+    return np.fromiter((any(boxes[i, 0] <= x <= boxes[i, 2] and boxes[i, 1] <= y <= boxes[i, 3] for i in found)
+                        for (x, y), found in zip(points, candidates)), bool, count=len(points))
 
 
 def control_cohort(data_dir: Path, label_dir: Path) -> dict[str, list[str]]:
@@ -508,9 +508,12 @@ def prepare(inputs: dict, out: Path) -> dict:
     counts["clean_training_rows"] = len(clean)
     # An unreadable tile has no footprint; the loader substitutes it, so it is never fed.
     located = [name for name in train if inventory[name]["bbox_3006"] is not None]
-    inside = protected_points_in_training(located, holdout, inventory)
-    if inside:
-        raise ValueError(f"{inside} protected crop points lie inside training-tile footprints")
+    # Reported, not refused (Tobias, 2026-12-15): every protected point is scored, and
+    # crop accuracy is also reported on the points outside every training footprint.
+    holdout["in_training_footprint"] = protected_in_training_footprints(located, holdout, inventory)
+    inside = holdout[holdout.in_training_footprint]
+    if set(holdout.unified_class[~holdout.in_training_footprint]) != set(CROP_CLASSES):
+        raise ValueError("protected points outside training footprints must cover all 11 crops")
     by_year = Counter(year_key(inventory[name]) for name in train)
     defects_by_year = {split: dict(sorted(Counter(
         year_key(inventory[name]) for name in {tile for tiles in conditions.values() for tile in tiles}
@@ -520,7 +523,9 @@ def prepare(inputs: dict, out: Path) -> dict:
                # validate_tile and the survey-year check keep these on tiles of their own LUCAS year.
                "head_rows_by_year": {str(year): int(n) for year, n in clean.groupby("Year").size().items()},
                "train_val_footprint_overlaps": train_val_overlaps(located, sorted(cohort["val"]), inventory),
-               "protected_points_in_training_footprints": inside,
+               "protected_points_in_training_footprints": len(inside),
+               "protected_points_in_training_footprints_by_year": {
+                   str(year): int(n) for year, n in inside.groupby("Year").size().items()},
                "training_tiles_without_footprint": len(train) - len(located),
                "head_rows_excluded_on_tessera_defects": head_rows_excluded}
     for frame in (clean, holdout):
@@ -536,6 +541,8 @@ def prepare(inputs: dict, out: Path) -> dict:
         "splits": {"train": train, "val": sorted(cohort["val"])}, "forbidden_tiles": forbidden,
         "inventory": inventory, "counts": counts, "class_stats": class_stats,
         "lucas_years": sorted(declared_years),
+        # Scored in both sets, listed here (Tobias 2026-12-15); holdout.parquet flags them.
+        "protected_in_training_footprints": sorted(int(point) for point in inside.point_id),
         # Reported, never relabelled (Tobias 2026-12-14): the tiles and counts per condition and year.
         "tessera_defects": {"tiles": defect_tiles,
                             "counts": {split: {defect: len(tiles) for defect, tiles in conditions.items()}
@@ -767,29 +774,36 @@ def compare(control: dict, r5: dict) -> dict:
         if not isinstance(value, str) or not SHA.fullmatch(value) or value != r5.get(field):
             raise ValueError(f"comparison requires matching {field}")
     scores = {}
+    crop_keys = ("crop_confusion", "crop_confusion_clean")
     for record in (control, r5):
         cms = {}
-        for key in ("crop_confusion", "lulc_confusion"):
+        for key in (*crop_keys, "lulc_confusion"):
             cm = np.asarray(record[key])
             if cm.shape != (28, 28) or not np.issubdtype(cm.dtype, np.integer) or (cm < 0).any():
                 raise ValueError("invalid 28-class confusion matrix")
             cms[key] = cm
-        crop = cms["crop_confusion"]
-        if (crop.sum(axis=1)[list(CROP_CLASSES)] <= 0).any() or crop[:11].any() or crop[22:].any():
-            raise ValueError("crop confusion must cover all 11 crops and only crop targets")
+        for key in crop_keys:
+            crop = cms[key]
+            if (crop.sum(axis=1)[list(CROP_CLASSES)] <= 0).any() or crop[:11].any() or crop[22:].any():
+                raise ValueError(f"{key} must cover all 11 crops and only crop targets")
+        if (cms["crop_confusion_clean"] > cms["crop_confusion"]).any():
+            raise ValueError("the clean crop confusion must be a subset of all protected points")
         if cms["lulc_confusion"][1:].sum() == 0:
             raise ValueError("LULC confusion has no scored targets")
         scores[record["arm"]] = {
-            "crop_accuracy": float(np.trace(crop) / crop.sum()),
+            "crop_accuracy": float(np.trace(cms["crop_confusion"]) / cms["crop_confusion"].sum()),
+            "crop_accuracy_clean": float(np.trace(cms["crop_confusion_clean"]) / cms["crop_confusion_clean"].sum()),
             "lulc_miou": miou_from_confusion(cms["lulc_confusion"])[0],
         }
-    for key in ("crop_confusion", "lulc_confusion"):
+    for key in (*crop_keys, "lulc_confusion"):
         if not np.array_equal(np.asarray(control[key]).sum(axis=1), np.asarray(r5[key]).sum(axis=1)):
             raise ValueError("paired confusion matrices have different target support")
     control_scores, r5_scores = scores[BASELINE_ARM], scores[TREATMENT_ARM]
     crop_delta = r5_scores["crop_accuracy"] - control_scores["crop_accuracy"]
     miou_delta = r5_scores["lulc_miou"] - control_scores["lulc_miou"]
+    # The fixed criterion uses every protected point; the clean delta is reported beside it.
     return {"schema": SCHEMA, "scores": scores, "crop_accuracy_delta": crop_delta,
+            "crop_accuracy_delta_clean": r5_scores["crop_accuracy_clean"] - control_scores["crop_accuracy_clean"],
             "lulc_miou_delta": miou_delta, "passed": bool(crop_delta > 0 and (
                 miou_delta >= -0.005 or np.isclose(miou_delta, -0.005, rtol=0, atol=1e-12)))}
 

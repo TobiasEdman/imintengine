@@ -266,11 +266,14 @@ def _evaluate_checkpoint(bundle: dict, checkpoint: dict, header: dict, out: Path
         raise ValueError("checkpoint aux channels differ from the control's ordered set")
     holdout = pd.read_parquet(io.BytesIO(pilot.capture(bundle["indices"]["holdout.parquet"])))
     holdout = holdout.sort_values(pilot.KEYS).reset_index(drop=True)
+    if "in_training_footprint" not in holdout or holdout.in_training_footprint.dtype != bool:
+        raise ValueError("holdout.parquet must flag each protected point's training-footprint status")
+    clean = holdout[~holdout.in_training_footprint]
     off = (pilot.TILE_SIZE - pilot.IMAGE_SIZE) // 2
     val_names = set(bundle["splits"]["val"])
     all_names = sorted(val_names | set(holdout.tile_name))
     label_hash, mask_hash = hashlib.sha256(), hashlib.sha256()
-    crop_cm, lulc_cm = np.zeros((28, 28), np.int64), np.zeros((28, 28), np.int64)
+    crop_cm, crop_clean_cm, lulc_cm = (np.zeros((28, 28), np.int64) for _ in range(3))
     point_records = []
     out.mkdir(parents=True)
     for name in all_names:
@@ -298,9 +301,12 @@ def _evaluate_checkpoint(bundle: dict, checkpoint: dict, header: dict, out: Path
         for point in points.itertuples(index=False):
             predicted = int(pred[point.row - off, point.col - off])
             crop_cm[point.unified_class, predicted] += 1
+            if not point.in_training_footprint:
+                crop_clean_cm[point.unified_class, predicted] += 1
             point_records.append({"tile_name": name, "point_id": int(point.point_id),
                                   "Year": int(point.Year), "truth": int(point.unified_class),
-                                  "prediction": predicted})
+                                  "prediction": predicted,
+                                  "in_training_footprint": bool(point.in_training_footprint)})
     pd.DataFrame(point_records).to_parquet(out / "crop_predictions.parquet", index=False)
     key_columns = [*pilot.KEYS, "Year", "row", "col"]
     record = {
@@ -313,11 +319,13 @@ def _evaluate_checkpoint(bundle: dict, checkpoint: dict, header: dict, out: Path
         "vocabulary_sha256": pilot.digest(pilot.json_bytes(
             {c: UNIFIED_CLASSES[c] for c in range(NUM_CLASSES_BEFORE_BARRBLANDSKOG)})),
         "crop_keys_sha256": pilot.digest(holdout[key_columns].to_json(orient="records").encode()),
+        "crop_clean_keys_sha256": pilot.digest(clean[key_columns].to_json(orient="records").encode()),
         "crop_truth_sha256": pilot.digest(holdout.unified_class.to_numpy(dtype="<i8").tobytes()),
         "lulc_samples_sha256": pilot.digest(pilot.json_bytes({"tiles": sorted(val_names), "grid": [pilot.IMAGE_SIZE, off]})),
         "lulc_masks_sha256": mask_hash.hexdigest(), "lulc_labels_sha256": label_hash.hexdigest(),
         "evaluation_inputs_sha256": pilot.digest(pilot.json_bytes({n: bundle["inventory"][n]["tile"] for n in all_names})),
-        "checkpoint": checkpoint, "crop_confusion": crop_cm.tolist(), "lulc_confusion": lulc_cm.tolist(),
+        "checkpoint": checkpoint, "crop_confusion": crop_cm.tolist(),
+        "crop_confusion_clean": crop_clean_cm.tolist(), "lulc_confusion": lulc_cm.tolist(),
     }
     (out / "record.json").write_bytes(pilot.json_bytes(record))
     return record
