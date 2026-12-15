@@ -214,20 +214,22 @@ def exclude_protected(distill: pd.DataFrame, holdout: pd.DataFrame,
     return clean.reset_index(drop=True), sorted(forbidden), counts
 
 
-def tile_bbox(path: Path) -> dict | None:
-    """A tile's EPSG:3006 footprint, or None when it does not open (UNREADABLE_ERRORS).
+def footprint(name: str, tile) -> dict:
+    """A readable tile's EPSG:3006 bbox; a tile without geometry refuses."""
+    bbox = resolve_tile_bbox(name=name, tile=TileConfig(size_px=TILE_SIZE), npz_data=tile)
+    if bbox is None:
+        raise ValueError("tile lacks geometry for spatial partition validation")
+    return bbox
 
-    A readable tile without geometry refuses, as in validate_tile.
-    """
+
+def tile_bbox(path: Path) -> dict | None:
+    """A tile's footprint, or None when it does not open (UNREADABLE_ERRORS)."""
     try:
         tile = np.load(path, allow_pickle=False)
     except UNREADABLE_ERRORS:
         return None
     with tile:
-        bbox = resolve_tile_bbox(name=path.stem, tile=TileConfig(size_px=TILE_SIZE), npz_data=tile)
-    if bbox is None:
-        raise ValueError("tile lacks geometry for spatial partition validation")
-    return bbox
+        return footprint(path.stem, tile)
 
 
 def year_key(entry: dict) -> str:
@@ -288,10 +290,7 @@ def validate_tile(path: Path, *, kind: str,
         if crop_years and not defects and crop_years != {year}:
             raise ValueError("LUCAS crop year and tile year differ")
         failed = ["frame_2016"] if kind == "train" and int(tile.get("has_frame_2016", 0)) != 1 else []
-        bbox = resolve_tile_bbox(name=path.stem, tile=TileConfig(size_px=TILE_SIZE), npz_data=tile)
-        if bbox is None:
-            raise ValueError("tile lacks geometry for spatial partition validation")
-        return bbox, failed, None if year is None else int(year), defects
+        return footprint(path.stem, tile), failed, None if year is None else int(year), defects
 
 
 def verify_control_source(root: Path = SOURCE_ROOT) -> None:

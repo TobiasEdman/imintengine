@@ -29,8 +29,9 @@ change it. On ice, 246 of the 1,064 protected points lie inside a footprint of
 R5's training tiles (238 from 2022, 8 from 2018), none in a training tile of
 its own year; the remaining 818 cover all 11 crops. The control trained on the
 whole cohort, including the tiles R5 leaves out because they hold protected
-points, so the clean subset is not to be read as unseen by the control: the bundle counts the
-protected points inside the control's training footprints too.
+points, so the clean subset is not to be read as unseen by the control: the
+bundle counts the protected points inside the control's training footprints
+too.
 
 The historical crop OOF table used retired v1 embeddings. The historical R4
 mIoU v2 rescore changed the metric, not the embedding dataset or validation
