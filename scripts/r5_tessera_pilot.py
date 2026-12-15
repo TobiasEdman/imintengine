@@ -9,12 +9,14 @@ execution requires a reviewed runtime and a separately approved GPU budget.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import io
 import json
 from pathlib import Path
 import re
 import sys
+import zipfile
 
 import numpy as np
 import pandas as pd
@@ -56,6 +58,21 @@ AUX_CHANNEL_NAMES = ("height", "volume", "basal_area", "diameter", "dem", "vpp_s
                      "vpp_eosd", "vpp_length", "vpp_maxv", "vpp_minv", "markfukt")
 # Training-tile checks counted under the declared policy (config training_tile_checks).
 TRAINING_TILE_CHECKS = ("frame_2016",)
+#: TESSERA defects the control's loader fed as they were, or substituted
+#: (Tobias, 2026-12-14): reported on training and validation tiles, and such
+#: a tile gets no crop relabel. On a holdout tile they refuse.
+REPORTED_DEFECTS = ("unreadable", "missing_key", "all_zero", "has_tessera", "tessera_source",
+                    "year_unresolved", "tessera_year")
+#: The evaluator reads every validation tile: these refuse there too.
+UNREADABLE_DEFECTS = ("unreadable", "missing_key")
+#: What ``np.load`` raises for a readable zero-byte file or an archive cut
+#: short; the control's loader substituted the next tile for it, so it was
+#: never fed. Permission and I/O errors are faults of the environment, not of
+#: the tile: they surface, like a file that is no archive at all.
+UNREADABLE_ERRORS = (EOFError, zipfile.BadZipFile)
+#: Each tile is checked under its kind's rule; a holdout tile is "holdout" even
+#: when the loader's split also puts it in validation.
+TILE_KINDS = ("train", "val", "holdout")
 # Student config fields that may differ from the control's.
 RECIPE_DIFFERENCES = frozenset({"checkpoint_dir"})
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
@@ -197,30 +214,68 @@ def exclude_protected(distill: pd.DataFrame, holdout: pd.DataFrame,
     return clean.reset_index(drop=True), sorted(forbidden), counts
 
 
-def validate_tile(path: Path, *, training: bool, crop_years: set[int]) -> tuple[dict, list[str], int]:
-    """Refuse a tile without complete v2 embeddings, matching years or geometry,
-    or whose LUCAS truth (``crop_years``) is of another year.
+def year_key(entry: dict) -> str:
+    """An inventory entry's year as a count key; an unreadable tile's year is unresolved."""
+    return "unresolved" if entry["year"] is None else str(entry["year"])
+
+
+def validate_tile(path: Path, *, kind: str,
+                  crop_years: set[int]) -> tuple[dict | None, list[str], int | None, list[str]]:
+    """Check one tile of ``kind`` (TILE_KINDS): refuse what R5 cannot use,
+    report what the control trained on.
 
     Returns its EPSG:3006 bbox, the training-tile checks (TRAINING_TILE_CHECKS)
-    it fails, for ``prepare`` to apply each check's declared policy, and its year.
+    it fails, its year, and its TESSERA defects (REPORTED_DEFECTS). Those are
+    reported on training and validation tiles, as the control's loader fed or
+    substituted them (Tobias, 2026-12-14); an unreadable or missing embedding
+    also refuses on a validation tile, which the evaluator reads. Any defect on
+    a holdout tile, a wrong shape or non-finite values on any tile, an archive
+    that opens but cannot be read, a file that is no npz archive or cannot be
+    read at all, and LUCAS truth (``crop_years``) of another year on a
+    defect-free tile refuse.
     """
-    with np.load(path, allow_pickle=False) as tile:
-        emb = tile["tessera"]
-        if (str(tile.get("tessera_source", "")) != TESSERA_SOURCE
-                or int(tile.get("has_tessera", 0)) != 1
-                or emb.shape != (128, TILE_SIZE, TILE_SIZE)
-                or not np.isfinite(emb).all() or not np.any(emb)):
-            raise ValueError("tile lacks complete promoted Tessera v2 embeddings")
+    if kind not in TILE_KINDS:
+        raise ValueError(f"unknown tile kind {kind!r}")
+    defects: list[str] = []
+
+    def report(defect: str) -> None:
+        if kind == "holdout" or (kind == "val" and defect in UNREADABLE_DEFECTS):
+            raise ValueError(f"tile lacks complete promoted Tessera v2 embeddings: {defect}")
+        defects.append(defect)
+
+    try:
+        tile = np.load(path, allow_pickle=False)
+    except UNREADABLE_ERRORS:
+        report("unreadable")
+        return None, [], None, defects   # the loader substitutes it: never fed, no footprint
+    with tile:
+        if "tessera" not in tile.files:
+            report("missing_key")
+        else:
+            emb = tile["tessera"]
+            if emb.shape != (128, TILE_SIZE, TILE_SIZE) or not np.isfinite(emb).all():
+                raise ValueError("tile lacks complete promoted Tessera v2 embeddings: "
+                                 "wrong shape or non-finite values")
+            if not np.any(emb):
+                report("all_zero")
+        if int(tile.get("has_tessera", 0)) != 1:
+            report("has_tessera")
+        if str(tile.get("tessera_source", "")) != TESSERA_SOURCE:
+            report("tessera_source")
         year = resolve_tile_year(tile)
-        if year is None or int(tile.get("tessera_year", -1)) != year:
-            raise ValueError("Tessera and spectral years must match exactly")
-        if crop_years and crop_years != {year}:
+        if year is None:
+            report("year_unresolved")
+        elif int(tile.get("tessera_year", -1)) != year:
+            report("tessera_year")
+        # LUCAS truth on a defect tile is never used: prepare leaves its rows out.
+        # A holdout tile reaches this line only without defects.
+        if crop_years and not defects and crop_years != {year}:
             raise ValueError("LUCAS crop year and tile year differ")
-        failed = ["frame_2016"] if training and int(tile.get("has_frame_2016", 0)) != 1 else []
+        failed = ["frame_2016"] if kind == "train" and int(tile.get("has_frame_2016", 0)) != 1 else []
         bbox = resolve_tile_bbox(name=path.stem, tile=TileConfig(size_px=TILE_SIZE), npz_data=tile)
         if bbox is None:
             raise ValueError("tile lacks geometry for spatial partition validation")
-        return bbox, failed, int(year)
+        return bbox, failed, None if year is None else int(year), defects
 
 
 def verify_control_source(root: Path = SOURCE_ROOT) -> None:
@@ -409,23 +464,29 @@ def prepare(inputs: dict, out: Path) -> dict:
             or class_stats["sha256"] != declared_stats["sha256"]):
         raise ValueError(f"{stats_path} is not the class_stats.json the control read")
     student_names = set(train) | set(cohort["val"])
-    all_names = student_names | set(holdout.tile_name)
+    holdout_names = set(holdout.tile_name)
+    all_names = student_names | holdout_names
     # Year checks guard the truth R5 uses: the head's clean rows on training
     # tiles and the protected rows on evaluation tiles.
     head_years = clean.groupby("tile_name").Year.agg(set).to_dict()
     truth_years = holdout.groupby("tile_name").Year.agg(set).to_dict()
     inventory = {}
     failed_tiles = {check: [] for check in TRAINING_TILE_CHECKS}
+    defect_tiles = {split: {defect: [] for defect in REPORTED_DEFECTS} for split in ("train", "val")}
     for name in sorted(all_names):
         path = data_dir / f"{name}.npz"
-        years = (head_years if name in train else truth_years).get(name, set())
+        # Holdout first: the loader's split may also put a holdout tile in validation.
+        tile_kind = "holdout" if name in holdout_names else "train" if name in train else "val"
+        years = (head_years if tile_kind == "train" else truth_years).get(name, set())
         before = identity(path)
-        bbox, failed, year = validate_tile(path, training=name in train, crop_years=years)
+        bbox, failed, year, defects = validate_tile(path, kind=tile_kind, crop_years=years)
         if identity(path) != before:
             raise ValueError("tile changed during preparation")
         for check in failed:
             failed_tiles[check].append(name)
-        entry = {"tile": before, "bbox_3006": bbox, "year": year}
+        for defect in defects:   # only train and val tiles report; a holdout defect refused above
+            defect_tiles[tile_kind][defect].append(name)
+        entry = {"tile": before, "bbox_3006": bbox, "year": year, "tessera_defects": defects}
         if name in student_names:
             for kind, root in (("label", "label_dir"), ("fraction", "frac_dir")):
                 entry[kind] = identity(Path(roots[root]) / f"{name}.npz")
@@ -437,19 +498,31 @@ def prepare(inputs: dict, out: Path) -> dict:
                if tiles and policies[check] == "refuse"}
     if refused:
         raise ValueError(f"training tiles fail {refused} under policy 'refuse'")
-    inside = protected_points_in_training(train, holdout, inventory)
+    # The head is fitted on real embeddings only: rows on a defect tile are left out.
+    on_defect = clean.tile_name.map(lambda name: bool(inventory[name]["tessera_defects"]))
+    head_rows_excluded = {str(year): int(n) for year, n in clean[on_defect].groupby("Year").size().items()}
+    clean = clean[~on_defect].reset_index(drop=True)
+    if set(clean.unified_class) != set(CROP_CLASSES):
+        raise ValueError("clean training subset must cover all 11 crops once rows on TESSERA-defect "
+                         "tiles are left out")
+    counts["clean_training_rows"] = len(clean)
+    # An unreadable tile has no footprint; the loader substitutes it, so it is never fed.
+    located = [name for name in train if inventory[name]["bbox_3006"] is not None]
+    inside = protected_points_in_training(located, holdout, inventory)
     if inside:
         raise ValueError(f"{inside} protected crop points lie inside training-tile footprints")
-    by_year = {}
-    for name in train:
-        by_year.setdefault(str(inventory[name]["year"]), 0)
-        by_year[str(inventory[name]["year"])] += 1
+    by_year = Counter(year_key(inventory[name]) for name in train)
+    defects_by_year = {split: dict(sorted(Counter(
+        year_key(inventory[name]) for name in {tile for tiles in conditions.values() for tile in tiles}
+    ).items())) for split, conditions in defect_tiles.items()}
     counts |= {"control_cohort": {split: len(expected[split]) for split in ("train", "val")},
                "training_tiles_by_year": dict(sorted(by_year.items())),
                # validate_tile and the survey-year check keep these on tiles of their own LUCAS year.
                "head_rows_by_year": {str(year): int(n) for year, n in clean.groupby("Year").size().items()},
-               "train_val_footprint_overlaps": train_val_overlaps(train, sorted(cohort["val"]), inventory),
-               "protected_points_in_training_footprints": inside}
+               "train_val_footprint_overlaps": train_val_overlaps(located, sorted(cohort["val"]), inventory),
+               "protected_points_in_training_footprints": inside,
+               "training_tiles_without_footprint": len(train) - len(located),
+               "head_rows_excluded_on_tessera_defects": head_rows_excluded}
     for frame in (clean, holdout):
         frame["tile_path"] = frame.tile_name.map(lambda name: str(data_dir / f"{name}.npz"))
     out.mkdir(parents=True, exist_ok=False)
@@ -463,6 +536,11 @@ def prepare(inputs: dict, out: Path) -> dict:
         "splits": {"train": train, "val": sorted(cohort["val"])}, "forbidden_tiles": forbidden,
         "inventory": inventory, "counts": counts, "class_stats": class_stats,
         "lucas_years": sorted(declared_years),
+        # Reported, never relabelled (Tobias 2026-12-14): the tiles and counts per condition and year.
+        "tessera_defects": {"tiles": defect_tiles,
+                            "counts": {split: {defect: len(tiles) for defect, tiles in conditions.items()}
+                                       for split, conditions in defect_tiles.items()},
+                            "tiles_by_year": defects_by_year},
         # Reported checks keep their tiles in training, as the control trained on them.
         "training_tile_checks": {"policies": policies,
                                  "failed": {check: len(tiles) for check, tiles in failed_tiles.items()},
@@ -582,10 +660,15 @@ def produce(bundle: dict, out: Path, device: str, *, runtime: dict | None = None
         raise ValueError("the teacher must expose 128 gated pre-classifier features")
     expected = pd.read_parquet(bundle["indices"]["train.parquet"]["path"])
     lucas = set(bundle["lucas_years"])
-    if any(bundle["inventory"][tile]["year"] not in lucas or bundle["inventory"][tile]["year"] != year
+    inventory = bundle["inventory"]
+    if any(inventory[tile]["year"] not in lucas or inventory[tile]["year"] != year
+           or inventory[tile]["tessera_defects"]
            for tile, year in zip(expected.tile_name, expected.Year)):
-        raise ValueError("head rows lie off a LUCAS-year tile of their own year")
-    treated = [name for name in bundle["splits"]["train"] if bundle["inventory"][name]["year"] in lucas]
+        raise ValueError("head rows lie off a defect-free LUCAS-year tile of their own year")
+    # LUCAS truth is crop truth in its survey years only, and a tile without a
+    # usable embedding cannot be relabelled (Tobias, 2026-12-10 and 2026-12-14).
+    treated = [name for name in bundle["splits"]["train"]
+               if inventory[name]["year"] in lucas and not inventory[name]["tessera_defects"]]
     index = expected.copy()
     index[["row", "col"]] -= (TILE_SIZE - IMAGE_SIZE) // 2
     identities = {entry["tile"]["path"]: (entry["tile"]["size"], entry["tile"]["sha256"])
@@ -641,11 +724,11 @@ def produce(bundle: dict, out: Path, device: str, *, runtime: dict | None = None
         return identity(labels / f"{name}.npz")
     outputs |= {name: copy_label(name) for name in copied}
     validation = {name: copy_label(name) for name in bundle["splits"]["val"]}
-    treatment = {"lucas_years": sorted(lucas), "treated": {}, "copied": {}}
-    for kind, names in (("treated", treated), ("copied", copied)):
-        for name in names:
-            year = str(bundle["inventory"][name]["year"])
-            treatment[kind][year] = treatment[kind].get(year, 0) + 1
+    groups = {"treated": treated, "copied": copied,
+              "copied_with_tessera_defect": [n for n in copied if inventory[n]["tessera_defects"]]}
+    treatment = {"lucas_years": sorted(lucas)} | {
+        kind: dict(sorted(Counter(year_key(inventory[name]) for name in names).items()))
+        for kind, names in groups.items()}
     report = {"schema": SCHEMA, "state": "sidecars_produced_not_training_approved",
               "head": head_identity, "features": identity(out / "features.parquet"),
               "training_labels": outputs, "validation_labels": validation,

@@ -111,10 +111,12 @@ def validate_production(bundle: dict, produced: dict, bundle_sha256: str) -> Pat
         if (record["sha256"], record["size"]) != (original["sha256"], original["size"]):
             raise ValueError("validation labels differ from the control's")
     for name, record in produced["training_labels"].items():
-        original = bundle["inventory"][name]["label"]
-        if (bundle["inventory"][name]["year"] not in bundle["lucas_years"]
-                and (record["sha256"], record["size"]) != (original["sha256"], original["size"])):
-            raise ValueError("training labels of non-LUCAS-year tiles differ from the control's")
+        entry = bundle["inventory"][name]
+        relabelled = entry["year"] in bundle["lucas_years"] and not entry["tessera_defects"]
+        if not relabelled and (record["sha256"], record["size"]) != (entry["label"]["sha256"],
+                                                                      entry["label"]["size"]):
+            raise ValueError("training labels of tiles without a crop relabel (non-LUCAS year or "
+                             "TESSERA defect) differ from the control's")
     records = {**produced["training_labels"], **produced["validation_labels"]}
     for name, record in records.items():
         if Path(record["path"]).name != f"{name}.npz":

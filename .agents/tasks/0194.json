@@ -1,0 +1,13 @@
+{
+  "id": "0194",
+  "subject": "Report TESSERA defects on R5 training and validation tiles instead of refusing",
+  "description": "r5-prepare refused the control's cohort (sha256 ad65b2ac...) because 67/7052 training and 5/822 validation tiles lack complete TESSERA v2 embeddings (66+5 all-zero, 1 unreadable; holdout 0/617). Tobias decided on 2026-12-14: report-only on training and validation tiles, so R5 trains on the control's cohort as it is; a defect tile gets no crop relabel and keeps the control's labels byte-identical; holdout defects, wrong shape and non-finite values still refuse. He also accepted that LUCAS head rows on defect tiles are left out of the crop head's fit and that an unreadable or missing embedding on a validation tile refuses. Not in scope: re-pinning the k8s/r5 Jobs or running any Job.",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/r5-tessera-report",
+  "created_at": "2026-12-14T10:13:42Z",
+  "updated_at": "2026-12-14T10:14:15Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-14T10:14:15Z"
+}

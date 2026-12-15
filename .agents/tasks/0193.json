@@ -2,12 +2,13 @@
   "id": "0193",
   "subject": "Re-pin the R5 Jobs to the image built from the split fix",
   "description": "#190 (task 0192) landed the R5 split and class-stats fix as 398f465; build-pipeline-images publishes its sealed image (run 49151077592). Re-pin k8s/r5 (image digest and SOURCE_GIT_SHA), as task 0189/0191 did. Tobias gave the go to train R5 on 2026-12-10. Not in scope: running any Job.",
-  "status": "claimed",
+  "status": "completed",
   "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
   "branch": "agent/te/claude/r5-repin",
   "created_at": "2026-12-13T19:40:53Z",
-  "updated_at": "2026-12-13T19:40:59Z",
+  "updated_at": "2026-12-14T10:04:48Z",
   "claimed_by": "te-claude",
   "runtime": "claude",
-  "claimed_at": "2026-12-13T19:40:59Z"
+  "claimed_at": "2026-12-13T19:40:59Z",
+  "completed_at": "2026-12-14T10:04:48Z"
 }
