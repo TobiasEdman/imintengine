@@ -159,7 +159,7 @@ def save_tile(path: Path, index: int, *, drop: tuple[str, ...] = (), **changes) 
 
 
 def truncated_npz(path: Path) -> None:
-    """An archive cut short: np.load raises BadZipFile, as for a file it cannot open."""
+    """An archive cut short: np.load raises BadZipFile (unreadable)."""
     path.write_bytes(path.read_bytes()[:-100])
 
 
@@ -506,6 +506,7 @@ def test_survey_years_must_be_the_declared_lucas_years(prepared, tmp_path, monke
 @pytest.mark.parametrize("change, defect", [
     ("source", "tessera_source"), ("empty", "all_zero"), ("year", "tessera_year"),
     ("flag", "has_tessera"), ("missing", "missing_key"), ("unreadable", "unreadable"),
+    ("zero_bytes", "unreadable"),
 ])
 def test_tessera_defects_are_reported_on_train_and_val_tiles_and_refused_on_holdout(prepared, change, defect):
     """Tobias 2026-12-14: report on training and validation tiles, refuse on holdout tiles."""
@@ -526,9 +527,11 @@ def test_tessera_defects_are_reported_on_train_and_val_tiles_and_refused_on_hold
     np.savez_compressed(path, **payload)
     if change == "unreadable":
         truncated_npz(path)
+    elif change == "zero_bytes":
+        path.write_bytes(b"")   # np.load raises EOFError
     bbox, failed, year, defects = pilot.validate_tile(path, kind="train", crop_years=set())
     assert defects == [defect] and failed == []
-    assert (bbox is None, year is None) == ((True, True) if change == "unreadable" else (False, False))
+    assert (bbox is None, year is None) == ((True, True) if defect == "unreadable" else (False, False))
     with pytest.raises(ValueError, match=f"lacks complete promoted Tessera v2 embeddings: {defect}"):
         pilot.validate_tile(path, kind="holdout", crop_years=set())
     if defect in pilot.UNREADABLE_DEFECTS:   # the evaluator reads every validation tile
@@ -553,8 +556,8 @@ def test_a_wrong_shape_or_nonfinite_embedding_refuses_everywhere(prepared, chang
 
 
 def test_an_archive_that_opens_but_whose_embedding_cannot_be_read_refuses_everywhere(prepared):
-    """Only a file that does not open is unreadable: the control's loader read the
-    embedding outside its substitution, so it would have failed on this one."""
+    """Only a zero-byte file or an archive cut short is unreadable: the control's
+    loader read the embedding outside its substitution, so it would have failed on this one."""
     _, _, manifest = prepared
     path = Path(manifest["inventory"]["synthetic_train1"]["tile"]["path"])
     tessera = np.empty(2, object)
@@ -758,6 +761,8 @@ def test_declared_tessera_defects_are_the_codes():
     declared = json.loads((ROOT / "config/r5_tessera_pilot.json").read_text())["tessera_defects"]
     assert declared["reported"] == list(pilot.REPORTED_DEFECTS)
     assert pilot.UNREADABLE_ERRORS == (EOFError, zipfile.BadZipFile)
+    assert all(error.__name__ in declared["unreadable"] for error in pilot.UNREADABLE_ERRORS)
+    assert "OSError" not in declared["unreadable"]
 
 
 @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads a mode-000 file")

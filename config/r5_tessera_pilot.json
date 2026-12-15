@@ -257,7 +257,7 @@
   "tessera_defects": {
     "decision": "Tobias 2026-12-14: TESSERA defects on training and validation tiles are report-only. R5 trains on the control's cohort as it is: the loader feeds zeros, or substitutes the next tile for an unreadable one, as it did for the control. A tile with all-zero or unreadable tessera gets no crop relabel: its label sidecar is a byte copy of the control's, like a non-LUCAS-year tile.",
     "no_relabel": "every reported defect withholds the relabel (an absent, zero or untrusted embedding); Tobias named all-zero and unreadable. On ice it matters for one tile: the 2018 tile without tessera_source",
-    "unreadable": "a truncated or empty archive: np.load raises EOFError or BadZipFile on a readable file, and the control's loader substituted the next tile",
+    "unreadable": "a zero-byte file or an archive cut short: np.load raises EOFError or BadZipFile on a readable file, and the control's loader substituted the next tile",
     "reported": [
       "unreadable",
       "missing_key",

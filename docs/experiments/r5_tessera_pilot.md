@@ -208,7 +208,7 @@ let the inputs pass. The guards in `prepare`:
   policy can relax it: otherwise the head could fit on a non-LUCAS-year
   tile. `produce` repeats the check before it fits the head.
 - **TESSERA defects: report** (Tobias, 2026-12-14). On training and
-  validation tiles, an unreadable file (a truncated or empty archive:
+  validation tiles, an unreadable file (a zero-byte file or an archive cut short:
   `np.load` raises `EOFError` or `BadZipFile`), a missing
   embedding, an all-zero one, a
   `has_tessera` other than 1, another `tessera_source`, an unresolved year or

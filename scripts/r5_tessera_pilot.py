@@ -65,8 +65,8 @@ REPORTED_DEFECTS = ("unreadable", "missing_key", "all_zero", "has_tessera", "tes
                     "year_unresolved", "tessera_year")
 #: The evaluator reads every validation tile: these refuse there too.
 UNREADABLE_DEFECTS = ("unreadable", "missing_key")
-#: What ``np.load`` raises for a readable file that is a truncated or empty
-#: archive; the control's loader substituted the next tile for it, so it was
+#: What ``np.load`` raises for a readable zero-byte file or an archive cut
+#: short; the control's loader substituted the next tile for it, so it was
 #: never fed. Permission and I/O errors are faults of the environment, not of
 #: the tile: they surface, like a file that is no archive at all.
 UNREADABLE_ERRORS = (EOFError, zipfile.BadZipFile)
