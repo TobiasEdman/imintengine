@@ -7,7 +7,7 @@ train (probe and 30-epoch run) on 2026-12-10; the GPU cost is his decision.
 
 | Step | File | Hardware | Writes |
 |---|---|---|---|
-| 1 | `r5-prepare-job.yaml` | CPU, kube-ice-worker | `/cephfs/r5/2026-12-10/prepare/` |
+| 1 | `r5-prepare-job.yaml` | CPU, kube-ice-worker | `/cephfs/r5/2026-12-10b/prepare/` |
 | 2 | `r5-produce-job.yaml` | 1× 2080 Ti | `…/produce/` |
 | 3 | `r5-probe-job.yaml` | 1× H100 NVL, the control's profile | `…/probe/` |
 | 4 | `r5-train-job.yaml` | 1× H100 NVL, the control's profile and 12 h cap | `…/train/` |
@@ -22,9 +22,9 @@ step printed. Every R5 script also re-verifies those bytes itself.
 
 ## Pinning and filling the placeholders
 
-1. The image and source are pinned to `398f465` (#190) and the image
-   build-pipeline-images published and signed for it (run 49151077592,
-   `sha256:d0855052…e41a`).
+1. The image and source are pinned to `94d852c` (#192) and the image
+   build-pipeline-images published and signed for it (run 49510406972,
+   `sha256:bb40a304…c568`).
 2. Run the steps in order. Each step's log ends with
    `<step> output <path> sha256 <hex>`. Copy that `<hex>` into the matching
    placeholder of every later step before creating it:
@@ -53,3 +53,8 @@ a fresh output directory: change the date component of that Job's writable
 subPath (for example `2026-12-10` to `2026-12-10b`) and the matching bound
 paths in every later Job, then fill their bindings from the new run's log line.
 Keep the failed directory as evidence.
+
+`/cephfs/r5/2026-12-10/prepare/` is such evidence: the 2026-12-13 attempt
+wrote `cohort.json` and `inputs.json` there and then refused tiles with
+TESSERA defects (#192 made those report-only). The run continues under
+`/cephfs/r5/2026-12-10b/`, all seven steps.

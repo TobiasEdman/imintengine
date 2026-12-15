@@ -13,15 +13,15 @@
 # Before the model interpreter: the image's fail-closed runtime preflight and
 # a check that every reviewed input exists with its sha256.
 #
-# Runtime: the sealed crop-distill image of #188's merge, model interpreter.
+# Runtime: the sealed crop-distill image pinned below, model interpreter.
 #
-# Writes: /cephfs/r5/2026-12-10/prepare/ only (cohort.json, inputs.json and the
+# Writes: /cephfs/r5/2026-12-10b/prepare/ only (cohort.json, inputs.json and the
 # create-only bundle/). The log line "prepare output ... sha256 <hex>" gives
 # bundle/manifest.json's sha256: copy it into REPLACE_WITH_BUNDLE_SHA256 in
 # every later step.
 #
-# Re-pinned 2026-12-13 (task 0193): the image build-pipeline-images published and
-# signed for 398f465 (#190's fix, run 49151077592), and that commit.
+# Re-pinned 2026-12-15 (task 0195): the image build-pipeline-images published and
+# signed for 94d852c (#192's merge, run 49510406972), and that commit.
 # Not applied by the author:
 #   kubectl --context ice create --dry-run=server -f <this file>
 apiVersion: batch/v1
@@ -54,13 +54,13 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: run
-          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:d085505256ec90ac466f356a6a308d35e4c5eb5ee7304054bda0dfd2fc9be41a
+          image: ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:bb40a304d8ddc399593e1df434086f1107fbbbc640c35f55c879a0eb2c3ec568
           imagePullPolicy: IfNotPresent
           command: ["bash", "-c"]
           args:
             - |
               set -euo pipefail
-              OUT=/cephfs/r5/2026-12-10/prepare
+              OUT=/cephfs/r5/2026-12-10b/prepare
               echo "=== R5 prepare — $(date -u) ==="
               /usr/local/bin/python /opt/imintengine/scripts/crop_distill_provenance.py verify-runtime \
                 --source-git-sha "$SOURCE_GIT_SHA" --image-ref "$IMAGE_REF" \
@@ -124,8 +124,8 @@ spec:
               echo "=== done — $(date -u) ==="
           env:
             # The image again, and the commit baked into it, for the preflight.
-            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:d085505256ec90ac466f356a6a308d35e4c5eb5ee7304054bda0dfd2fc9be41a"}
-            - {name: SOURCE_GIT_SHA, value: 398f46525171c6967f6bc9e4452719f3cee5800d}
+            - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:bb40a304d8ddc399593e1df434086f1107fbbbc640c35f55c879a0eb2c3ec568"}
+            - {name: SOURCE_GIT_SHA, value: 94d852cfa2d9a4a9dff2511a6b99a61a02beb4d3}
             # The reviewed inputs (docs/experiments/r5_tessera_pilot.md, private input manifest).
             - {name: CROP_FREEZE, value: /cephfs/distill/crop_split/lucas_crop_split.MANIFEST.json}
             - {name: CROP_FREEZE_SHA256, value: 0d4e21d01a87de203eaa04408a11210e193dabbfa12bd440cdf0659bfc6179ed}
@@ -153,7 +153,7 @@ spec:
           volumeMounts:
             # Everything read-only except this step's new directory.
             - {name: data, mountPath: /cephfs, readOnly: true}
-            - {name: data, mountPath: /cephfs/r5/2026-12-10/prepare, subPath: r5/2026-12-10/prepare}
+            - {name: data, mountPath: /cephfs/r5/2026-12-10b/prepare, subPath: r5/2026-12-10b/prepare}
             - {name: scratch, mountPath: /scratch}
       volumes:
         - name: data
