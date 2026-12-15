@@ -17,10 +17,10 @@
 # a check that every bound file exists with the sha256 its producing step
 # printed. A REPLACE_WITH_*_SHA256 placeholder refuses the step; fill each
 # from the last log line of the step that wrote the file, never by guess:
-#   BUNDLE_SHA256          prepare's "... sha256 <hex>" line (/cephfs/r5/2026-12-10/prepare/bundle/manifest.json)
+#   BUNDLE_SHA256          prepare's "... sha256 <hex>" line (/cephfs/r5/2026-12-10b/prepare/bundle/manifest.json)
 #
-# Writes: /cephfs/r5/2026-12-10/produce/ only, create-only. The log line
-# "produce output ... sha256 <hex>" gives /cephfs/r5/2026-12-10/produce/produced/manifest.json's sha256 for the next step.
+# Writes: /cephfs/r5/2026-12-10b/produce/ only, create-only. The log line
+# "produce output ... sha256 <hex>" gives /cephfs/r5/2026-12-10b/produce/produced/manifest.json's sha256 for the next step.
 #
 # Re-pinned 2026-12-15 (task 0195): the image build-pipeline-images published and
 # signed for 94d852c (#192's merge, run 49510406972), and that commit.
@@ -55,7 +55,7 @@ spec:
           args:
             - |
               set -euo pipefail
-              OUT=/cephfs/r5/2026-12-10/produce
+              OUT=/cephfs/r5/2026-12-10b/produce
               echo "=== R5 produce — $(date -u) ==="
               /usr/local/bin/python /opt/imintengine/scripts/crop_distill_provenance.py verify-runtime \
                 --source-git-sha "$SOURCE_GIT_SHA" --image-ref "$IMAGE_REF" \
@@ -97,7 +97,7 @@ spec:
             # then each bound file and the sha256 its producing step printed.
             - {name: IMAGE_REF, value: "ghcr.io/tobiasedman/imint-ladder-crop-distill@sha256:bb40a304d8ddc399593e1df434086f1107fbbbc640c35f55c879a0eb2c3ec568"}
             - {name: SOURCE_GIT_SHA, value: 94d852cfa2d9a4a9dff2511a6b99a61a02beb4d3}
-            - {name: BUNDLE, value: /cephfs/r5/2026-12-10/prepare/bundle/manifest.json}
+            - {name: BUNDLE, value: /cephfs/r5/2026-12-10b/prepare/bundle/manifest.json}
             - {name: BUNDLE_SHA256, value: REPLACE_WITH_BUNDLE_SHA256}
             - {name: HOME, value: /scratch}
             - {name: TMPDIR, value: /scratch}
@@ -118,7 +118,7 @@ spec:
           volumeMounts:
             # Everything read-only except this step's new directory.
             - {name: data, mountPath: /cephfs, readOnly: true}
-            - {name: data, mountPath: /cephfs/r5/2026-12-10/produce, subPath: r5/2026-12-10/produce}
+            - {name: data, mountPath: /cephfs/r5/2026-12-10b/produce, subPath: r5/2026-12-10b/produce}
             - {name: scratch, mountPath: /scratch}
       volumes:
         - name: data

@@ -15,7 +15,7 @@
 #
 # Runtime: the sealed crop-distill image of #188's merge, model interpreter.
 #
-# Writes: /cephfs/r5/2026-12-10/prepare/ only (cohort.json, inputs.json and the
+# Writes: /cephfs/r5/2026-12-10b/prepare/ only (cohort.json, inputs.json and the
 # create-only bundle/). The log line "prepare output ... sha256 <hex>" gives
 # bundle/manifest.json's sha256: copy it into REPLACE_WITH_BUNDLE_SHA256 in
 # every later step.
@@ -60,7 +60,7 @@ spec:
           args:
             - |
               set -euo pipefail
-              OUT=/cephfs/r5/2026-12-10/prepare
+              OUT=/cephfs/r5/2026-12-10b/prepare
               echo "=== R5 prepare — $(date -u) ==="
               /usr/local/bin/python /opt/imintengine/scripts/crop_distill_provenance.py verify-runtime \
                 --source-git-sha "$SOURCE_GIT_SHA" --image-ref "$IMAGE_REF" \
@@ -153,7 +153,7 @@ spec:
           volumeMounts:
             # Everything read-only except this step's new directory.
             - {name: data, mountPath: /cephfs, readOnly: true}
-            - {name: data, mountPath: /cephfs/r5/2026-12-10/prepare, subPath: r5/2026-12-10/prepare}
+            - {name: data, mountPath: /cephfs/r5/2026-12-10b/prepare, subPath: r5/2026-12-10b/prepare}
             - {name: scratch, mountPath: /scratch}
       volumes:
         - name: data
