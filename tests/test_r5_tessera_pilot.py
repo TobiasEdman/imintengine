@@ -434,10 +434,15 @@ def test_control_train_tile_range_is_derived_from_the_trainer_and_the_pinned_log
 def test_protected_points_inside_training_footprints_are_flagged_listed_and_kept(prepared, tmp_path):
     """Tobias 2026-12-15: report and score both sets. Another tile name, same place: the
     protected points of synthetic_hold fall inside synthetic_train1's footprint."""
-    inputs, _, _ = prepared
+    inputs, _, base = prepared
+    # The fixture's protected points lie on synthetic_hold, a control training tile that
+    # R5 leaves out: inside the control's footprints, outside R5's.
+    assert base["counts"]["protected_points_in_training_footprints"] == 0
+    assert base["counts"]["protected_points_in_control_training_footprints"] == 11
+    assert base["counts"]["control_training_tiles_without_footprint"] == 0
     save_tile(Path(inputs["data_dir"]) / "synthetic_hold.npz", 1, easting=100)
     # Every protected point is inside: the outside set lacks the crops, so it refuses.
-    with pytest.raises(ValueError, match="outside training footprints must cover all 11 crops"):
+    with pytest.raises(ValueError, match="outside R5's training footprints must cover all 11 crops"):
         reprepare(inputs, tmp_path, "refused")
     assert not (tmp_path / "refused").exists()
     # With protected points elsewhere too, the inside ones are flagged, listed and kept.
@@ -445,7 +450,8 @@ def test_protected_points_inside_training_footprints_are_flagged_listed_and_kept
     manifest = reprepare(bound, tmp_path, "reported")
     assert manifest["counts"]["protected_points_in_training_footprints"] == 11
     assert manifest["counts"]["protected_points_in_training_footprints_by_year"] == {"2022": 11}
-    assert manifest["protected_in_training_footprints"] == list(range(100, 111))
+    assert manifest["protected_in_training_footprints"] == [[point, 2022] for point in range(100, 111)]
+    assert manifest["counts"]["protected_points_in_control_training_footprints_by_year"] == {"2022": 11}
     holdout = pd.read_parquet(manifest["indices"]["holdout.parquet"]["path"])
     assert len(holdout) == 22 and holdout.in_training_footprint.dtype == bool
     assert set(holdout.tile_name[holdout.in_training_footprint]) == {"synthetic_hold"}
@@ -470,6 +476,10 @@ def test_spatial_counts_are_independent_of_tile_name_and_year():
     assert pilot.train_val_overlaps(["train"], ["touching"], inventory) == 0
     points = pd.DataFrame({"tile_name": ["other_year", "touching"], "row": [5, 5], "col": [5, 5]})
     assert pilot.protected_in_training_footprints(["train"], points, inventory).tolist() == [True, False]
+    # A pixel centre exactly on the east and north edges is inside: the bounds are inclusive.
+    inventory["edge"] = {"bbox_3006": {"west": 5065, "east": 5705, "south": 4535, "north": 5175}}
+    corner = pd.DataFrame({"tile_name": ["edge"], "row": [5], "col": [5]})
+    assert pilot.protected_in_training_footprints(["train"], corner, inventory).tolist() == [True]
     assert pilot.protected_in_training_footprints([], points, inventory).tolist() == [False, False]
 
 
@@ -885,13 +895,15 @@ def test_evaluation_scores_every_protected_point_and_the_clean_subset(prepared, 
     outside = holdout[~holdout.in_training_footprint].sort_values(pilot.KEYS)
     assert record["crop_clean_keys_sha256"] == pilot.digest(
         outside[[*pilot.KEYS, "Year", "row", "col"]].to_json(orient="records").encode())
-    unflagged = tmp_path / "unflagged.parquet"
-    holdout.drop(columns="in_training_footprint").to_parquet(unflagged, index=False)
-    tampered = dict(bundle, indices=dict(bundle["indices"], **{"holdout.parquet": pilot.identity(unflagged)}))
-    with pytest.raises(ValueError, match="must flag each protected point"):
-        runner.evaluate_baseline(tampered, tmp_path / "eval_unflagged", bundle_sha256="0" * 64,
-                                 runtime=runtime, device="cpu")
-    assert not (tmp_path / "eval_unflagged").exists()
+    for change in ("dropped", "int8"):
+        unflagged = tmp_path / f"unflagged_{change}.parquet"
+        (holdout.drop(columns="in_training_footprint") if change == "dropped"
+         else holdout.astype({"in_training_footprint": "int8"})).to_parquet(unflagged, index=False)
+        tampered = dict(bundle, indices=dict(bundle["indices"], **{"holdout.parquet": pilot.identity(unflagged)}))
+        with pytest.raises(ValueError, match="must flag each protected point"):
+            runner.evaluate_baseline(tampered, tmp_path / f"eval_{change}", bundle_sha256="0" * 64,
+                                     runtime=runtime, device="cpu")
+        assert not (tmp_path / f"eval_{change}").exists()
 
 
 def score_pair():

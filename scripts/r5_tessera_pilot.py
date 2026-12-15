@@ -214,6 +214,16 @@ def exclude_protected(distill: pd.DataFrame, holdout: pd.DataFrame,
     return clean.reset_index(drop=True), sorted(forbidden), counts
 
 
+def tile_bbox(path: Path) -> dict | None:
+    """A tile's EPSG:3006 footprint, or None when it does not open (UNREADABLE_ERRORS)."""
+    try:
+        tile = np.load(path, allow_pickle=False)
+    except UNREADABLE_ERRORS:
+        return None
+    with tile:
+        return resolve_tile_bbox(name=path.stem, tile=TileConfig(size_px=TILE_SIZE), npz_data=tile)
+
+
 def year_key(entry: dict) -> str:
     """An inventory entry's year as a count key; an unreadable tile's year is unresolved."""
     return "unresolved" if entry["year"] is None else str(entry["year"])
@@ -509,11 +519,18 @@ def prepare(inputs: dict, out: Path) -> dict:
     # An unreadable tile has no footprint; the loader substitutes it, so it is never fed.
     located = [name for name in train if inventory[name]["bbox_3006"] is not None]
     # Reported, not refused (Tobias, 2026-12-15): every protected point is scored, and
-    # crop accuracy is also reported on the points outside every training footprint.
+    # crop accuracy is also reported on the points outside every footprint of R5's
+    # training tiles.
     holdout["in_training_footprint"] = protected_in_training_footprints(located, holdout, inventory)
     inside = holdout[holdout.in_training_footprint]
     if set(holdout.unified_class[~holdout.in_training_footprint]) != set(CROP_CLASSES):
-        raise ValueError("protected points outside training footprints must cover all 11 crops")
+        raise ValueError("protected points outside R5's training footprints must cover all 11 crops")
+    # The control trained on the whole cohort, including the tiles R5 leaves out: counted
+    # only, so the clean subset is not read as unseen by the control.
+    control_boxes = {name: {"bbox_3006": inventory[name]["bbox_3006"] if name in inventory
+                            else tile_bbox(data_dir / f"{name}.npz")} for name in cohort["train"]}
+    control_located = [name for name, entry in control_boxes.items() if entry["bbox_3006"] is not None]
+    control_inside = holdout[protected_in_training_footprints(control_located, holdout, inventory | control_boxes)]
     by_year = Counter(year_key(inventory[name]) for name in train)
     defects_by_year = {split: dict(sorted(Counter(
         year_key(inventory[name]) for name in {tile for tiles in conditions.values() for tile in tiles}
@@ -526,6 +543,10 @@ def prepare(inputs: dict, out: Path) -> dict:
                "protected_points_in_training_footprints": len(inside),
                "protected_points_in_training_footprints_by_year": {
                    str(year): int(n) for year, n in inside.groupby("Year").size().items()},
+               "protected_points_in_control_training_footprints": len(control_inside),
+               "protected_points_in_control_training_footprints_by_year": {
+                   str(year): int(n) for year, n in control_inside.groupby("Year").size().items()},
+               "control_training_tiles_without_footprint": len(cohort["train"]) - len(control_located),
                "training_tiles_without_footprint": len(train) - len(located),
                "head_rows_excluded_on_tessera_defects": head_rows_excluded}
     for frame in (clean, holdout):
@@ -542,7 +563,8 @@ def prepare(inputs: dict, out: Path) -> dict:
         "inventory": inventory, "counts": counts, "class_stats": class_stats,
         "lucas_years": sorted(declared_years),
         # Scored in both sets, listed here (Tobias 2026-12-15); holdout.parquet flags them.
-        "protected_in_training_footprints": sorted(int(point) for point in inside.point_id),
+        "protected_in_training_footprints": sorted(
+            [int(point), int(year)] for point, year in zip(inside.point_id, inside.Year)),
         # Reported, never relabelled (Tobias 2026-12-14): the tiles and counts per condition and year.
         "tessera_defects": {"tiles": defect_tiles,
                             "counts": {split: {defect: len(tiles) for defect, tiles in conditions.items()}
@@ -746,6 +768,10 @@ def produce(bundle: dict, out: Path, device: str, *, runtime: dict | None = None
     return report
 
 
+def accuracy(confusion: np.ndarray) -> float:
+    return float(np.trace(confusion) / confusion.sum())
+
+
 def compare(control: dict, r5: dict) -> dict:
     """Fail closed unless R5 and the IM-023 control bind the exact same evaluation.
 
@@ -791,8 +817,8 @@ def compare(control: dict, r5: dict) -> dict:
         if cms["lulc_confusion"][1:].sum() == 0:
             raise ValueError("LULC confusion has no scored targets")
         scores[record["arm"]] = {
-            "crop_accuracy": float(np.trace(cms["crop_confusion"]) / cms["crop_confusion"].sum()),
-            "crop_accuracy_clean": float(np.trace(cms["crop_confusion_clean"]) / cms["crop_confusion_clean"].sum()),
+            "crop_accuracy": accuracy(cms["crop_confusion"]),
+            "crop_accuracy_clean": accuracy(cms["crop_confusion_clean"]),
             "lulc_miou": miou_from_confusion(cms["lulc_confusion"])[0],
         }
     for key in (*crop_keys, "lulc_confusion"):

@@ -253,6 +253,12 @@ def _evaluate_checkpoint(bundle: dict, checkpoint: dict, header: dict, out: Path
         raise ValueError(f"evaluation runs on {pilot.DEVICE} only; the device is part of its identity")
     if out.exists():
         raise FileExistsError("evaluation output exists")
+    # Input checks before any model or GPU work.
+    holdout = pd.read_parquet(io.BytesIO(pilot.capture(bundle["indices"]["holdout.parquet"])))
+    holdout = holdout.sort_values(pilot.KEYS).reset_index(drop=True)
+    if "in_training_footprint" not in holdout or holdout.in_training_footprint.dtype != bool:
+        raise ValueError("holdout.parquet must flag each protected point's training-footprint status")
+    clean = holdout[~holdout.in_training_footprint]
     pilot.capture(checkpoint)
     infcmp = _load_inference_comparison()
     model, _, _, size, config = infcmp.load_model(
@@ -264,11 +270,6 @@ def _evaluate_checkpoint(bundle: dict, checkpoint: dict, header: dict, out: Path
         raise ValueError("checkpoint grid/vocabulary differs from the pilot")
     if tuple(config.get("enabled_aux_names") or ()) != pilot.AUX_CHANNEL_NAMES:
         raise ValueError("checkpoint aux channels differ from the control's ordered set")
-    holdout = pd.read_parquet(io.BytesIO(pilot.capture(bundle["indices"]["holdout.parquet"])))
-    holdout = holdout.sort_values(pilot.KEYS).reset_index(drop=True)
-    if "in_training_footprint" not in holdout or holdout.in_training_footprint.dtype != bool:
-        raise ValueError("holdout.parquet must flag each protected point's training-footprint status")
-    clean = holdout[~holdout.in_training_footprint]
     off = (pilot.TILE_SIZE - pilot.IMAGE_SIZE) // 2
     val_names = set(bundle["splits"]["val"])
     all_names = sorted(val_names | set(holdout.tile_name))
