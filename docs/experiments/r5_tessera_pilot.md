@@ -208,8 +208,8 @@ let the inputs pass. The guards in `prepare`:
   policy can relax it: otherwise the head could fit on a non-LUCAS-year
   tile. `produce` repeats the check before it fits the head.
 - **TESSERA defects: report** (Tobias, 2026-12-14). On training and
-  validation tiles, an unreadable file (one that does not open as an archive:
-  `np.load` raises `OSError`, `EOFError` or `BadZipFile`), a missing
+  validation tiles, an unreadable file (a truncated or empty archive:
+  `np.load` raises `EOFError` or `BadZipFile`), a missing
   embedding, an all-zero one, a
   `has_tessera` other than 1, another `tessera_source`, an unresolved year or
   a `tessera_year` other than the tile's is counted per condition and year
@@ -226,7 +226,10 @@ let the inputs pass. The guards in `prepare`:
   per year), for the same reason. Still refused: a wrong shape or
   non-finite values on any tile, which the control never trained on; an
   archive that opens but whose embedding cannot be read, which the
-  control's loader would have failed on; any defect on a protected holdout
+  control's loader would have failed on; a file that is no npz archive
+  (`np.load`'s pickle refusal), and one the Job cannot read at all (a
+  permission or I/O error is a fault of the environment, not of the tile);
+  any defect on a protected holdout
   tile, which is checked as holdout even when the loader's split also puts
   it in validation; and an unreadable or missing embedding on a validation
   tile, which the evaluator reads.

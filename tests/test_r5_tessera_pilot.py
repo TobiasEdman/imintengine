@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import zipfile
@@ -756,7 +757,25 @@ def test_head_rows_on_a_defect_tile_are_excluded_and_counted(prepared, tmp_path,
 def test_declared_tessera_defects_are_the_codes():
     declared = json.loads((ROOT / "config/r5_tessera_pilot.json").read_text())["tessera_defects"]
     assert declared["reported"] == list(pilot.REPORTED_DEFECTS)
-    assert pilot.UNREADABLE_ERRORS == (OSError, EOFError, zipfile.BadZipFile)
+    assert pilot.UNREADABLE_ERRORS == (EOFError, zipfile.BadZipFile)
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads a mode-000 file")
+def test_a_tile_the_job_cannot_read_surfaces_and_is_never_reported(prepared, tmp_path):
+    """A permission error is the environment's fault, not a TESSERA defect (on ice the
+    count pod's uid 2000 could not read a tile the uid-0 Jobs read)."""
+    inputs, _, _ = prepared
+    path = Path(inputs["data_dir"]) / "synthetic_2023.npz"
+    path.chmod(0)
+    try:
+        for kind in pilot.TILE_KINDS:
+            with pytest.raises(PermissionError):
+                pilot.validate_tile(path, kind=kind, crop_years=set())
+        with pytest.raises(PermissionError):
+            reprepare(inputs, tmp_path, "refused")
+    finally:
+        path.chmod(0o644)
+    assert not (tmp_path / "refused").exists()
 
 
 def test_real_cpu_extraction_fit_dense_overlay_readback(prepared, tmp_path):

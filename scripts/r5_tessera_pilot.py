@@ -65,9 +65,11 @@ REPORTED_DEFECTS = ("unreadable", "missing_key", "all_zero", "has_tessera", "tes
                     "year_unresolved", "tessera_year")
 #: The evaluator reads every validation tile: these refuse there too.
 UNREADABLE_DEFECTS = ("unreadable", "missing_key")
-#: What ``np.load`` raises for a file it cannot open as an archive. The
-#: control's loader substituted the next tile for such a file, so it was never fed.
-UNREADABLE_ERRORS = (OSError, EOFError, zipfile.BadZipFile)
+#: What ``np.load`` raises for a readable file that is a truncated or empty
+#: archive; the control's loader substituted the next tile for it, so it was
+#: never fed. Permission and I/O errors are faults of the environment, not of
+#: the tile: they surface, like a file that is no archive at all.
+UNREADABLE_ERRORS = (EOFError, zipfile.BadZipFile)
 #: Each tile is checked under its kind's rule; a holdout tile is "holdout" even
 #: when the loader's split also puts it in validation.
 TILE_KINDS = ("train", "val", "holdout")
@@ -228,8 +230,9 @@ def validate_tile(path: Path, *, kind: str,
     substituted them (Tobias, 2026-12-14); an unreadable or missing embedding
     also refuses on a validation tile, which the evaluator reads. Any defect on
     a holdout tile, a wrong shape or non-finite values on any tile, an archive
-    that opens but cannot be read, and LUCAS truth (``crop_years``) of another
-    year refuse.
+    that opens but cannot be read, a file that is no npz archive or cannot be
+    read at all, and LUCAS truth (``crop_years``) of another year on a
+    defect-free tile refuse.
     """
     if kind not in TILE_KINDS:
         raise ValueError(f"unknown tile kind {kind!r}")
@@ -472,9 +475,9 @@ def prepare(inputs: dict, out: Path) -> dict:
     defect_tiles = {split: {defect: [] for defect in REPORTED_DEFECTS} for split in ("train", "val")}
     for name in sorted(all_names):
         path = data_dir / f"{name}.npz"
-        years = (head_years if name in train else truth_years).get(name, set())
         # Holdout first: the loader's split may also put a holdout tile in validation.
         tile_kind = "holdout" if name in holdout_names else "train" if name in train else "val"
+        years = (head_years if tile_kind == "train" else truth_years).get(name, set())
         before = identity(path)
         bbox, failed, year, defects = validate_tile(path, kind=tile_kind, crop_years=years)
         if identity(path) != before:

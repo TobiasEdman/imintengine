@@ -257,7 +257,7 @@
   "tessera_defects": {
     "decision": "Tobias 2026-12-14: TESSERA defects on training and validation tiles are report-only. R5 trains on the control's cohort as it is: the loader feeds zeros, or substitutes the next tile for an unreadable one, as it did for the control. A tile with all-zero or unreadable tessera gets no crop relabel: its label sidecar is a byte copy of the control's, like a non-LUCAS-year tile.",
     "no_relabel": "every reported defect withholds the relabel (an absent, zero or untrusted embedding); Tobias named all-zero and unreadable. On ice it matters for one tile: the 2018 tile without tessera_source",
-    "unreadable": "the file does not open as an archive: np.load raises OSError, EOFError or BadZipFile, as when the control's loader substituted the next tile",
+    "unreadable": "a truncated or empty archive: np.load raises EOFError or BadZipFile on a readable file, and the control's loader substituted the next tile",
     "reported": [
       "unreadable",
       "missing_key",
@@ -270,6 +270,8 @@
     "refused": [
       "a wrong shape or non-finite values on any tile (the control never trained on such a tile)",
       "an archive that opens but whose embedding cannot be read (the control's loader would have failed)",
+      "a file that is no npz archive (np.load's pickle refusal)",
+      "a file the Job cannot read (a permission or I/O error: the environment's fault, not the tile's)",
       "any defect on a protected holdout tile, also when the loader's split puts it in validation",
       "an unreadable or missing embedding on a validation tile (the evaluator reads it; Tobias accepted 2026-12-14)"
     ],
