@@ -431,13 +431,31 @@ def test_control_train_tile_range_is_derived_from_the_trainer_and_the_pinned_log
     assert (min(admitted), max(admitted)) == (7049, 7055) and len(admitted) == 7
 
 
-def test_protected_point_inside_a_training_footprint_refuses(prepared, tmp_path):
-    inputs, _, _ = prepared
-    # Another tile name, same place: the protected points fall inside synthetic_train1.
+def test_protected_points_inside_training_footprints_are_flagged_listed_and_kept(prepared, tmp_path):
+    """Tobias 2026-12-15: report and score both sets. Another tile name, same place: the
+    protected points of synthetic_hold fall inside synthetic_train1's footprint."""
+    inputs, _, base = prepared
+    # The fixture's protected points lie on synthetic_hold, a control training tile that
+    # R5 leaves out: inside the control's footprints, outside R5's.
+    assert base["counts"]["protected_points_in_training_footprints"] == 0
+    assert base["counts"]["protected_points_in_control_training_footprints"] == 11
+    assert base["counts"]["control_training_tiles_without_footprint"] == 0
     save_tile(Path(inputs["data_dir"]) / "synthetic_hold.npz", 1, easting=100)
-    with pytest.raises(ValueError, match="protected crop points lie inside training-tile footprints"):
+    # Every protected point is inside: the outside set lacks the crops, so it refuses.
+    with pytest.raises(ValueError, match="outside R5's training footprints must cover all 11 crops"):
         reprepare(inputs, tmp_path, "refused")
     assert not (tmp_path / "refused").exists()
+    # With protected points elsewhere too, the inside ones are flagged, listed and kept.
+    bound = with_truth(inputs, tmp_path, "outside", protected=rows("synthetic_val19", 300))
+    manifest = reprepare(bound, tmp_path, "reported")
+    assert manifest["counts"]["protected_points_in_training_footprints"] == 11
+    assert manifest["counts"]["protected_points_in_training_footprints_by_year"] == {"2022": 11}
+    assert manifest["protected_in_training_footprints"] == [[point, 2022] for point in range(100, 111)]
+    assert manifest["counts"]["protected_points_in_control_training_footprints_by_year"] == {"2022": 11}
+    holdout = pd.read_parquet(manifest["indices"]["holdout.parquet"]["path"])
+    assert len(holdout) == 22 and holdout.in_training_footprint.dtype == bool
+    assert set(holdout.tile_name[holdout.in_training_footprint]) == {"synthetic_hold"}
+    assert set(holdout.tile_name[~holdout.in_training_footprint]) == {"synthetic_val19"}
 
 
 def test_train_val_footprint_overlap_is_counted_not_refused(prepared, tmp_path):
@@ -457,7 +475,13 @@ def test_spatial_counts_are_independent_of_tile_name_and_year():
     assert pilot.train_val_overlaps(["train"], ["other_year"], inventory) == 1
     assert pilot.train_val_overlaps(["train"], ["touching"], inventory) == 0
     points = pd.DataFrame({"tile_name": ["other_year", "touching"], "row": [5, 5], "col": [5, 5]})
-    assert pilot.protected_points_in_training(["train"], points, inventory) == 1
+    assert pilot.protected_in_training_footprints(["train"], points, inventory).tolist() == [True, False]
+    # A pixel centre exactly on the east and north edges is inside: the bounds are inclusive.
+    inventory["edge"] = {"bbox_3006": {"west": 5065, "east": 5705, "south": 4535, "north": 5175}}
+    inventory["low_edge"] = {"bbox_3006": {"west": -55, "east": 585, "south": -585, "north": 55}}
+    corners = pd.DataFrame({"tile_name": ["edge", "low_edge"], "row": [5, 5], "col": [5, 5]})
+    assert pilot.protected_in_training_footprints(["train"], corners, inventory).tolist() == [True, True]
+    assert pilot.protected_in_training_footprints([], points, inventory).tolist() == [False, False]
 
 
 def test_missing_frame_2016_is_reported_not_refused(prepared, tmp_path):
@@ -853,14 +877,77 @@ def test_teacher_and_evaluations_require_the_controls_aux_order(prepared, tmp_pa
         pilot.produce(rebound, tmp_path / "produced", "cpu")
 
 
+def test_control_footprints_include_tiles_r5_leaves_out(prepared, tmp_path, monkeypatch):
+    """synthetic_other_year is a control training tile that R5 leaves out (it shares point IDs
+    with the protected set) and that prepare never inventories: its footprint comes from
+    tile_bbox. Placed over synthetic_val19's protected points, it puts them inside the
+    control's footprints only; truncated, it has no footprint and is counted."""
+    inputs, _, _ = prepared
+    assert bucket("synthetic_other_year.npz") >= 10   # the loader's training side
+    add_student_tile(inputs, "synthetic_other_year", 2)   # same place as synthetic_val19
+    monkeypatch.setattr(pilot, "control_train_tile_range", lambda: (4, 4))
+    bound = with_truth(inputs, tmp_path, "val_points", protected=rows("synthetic_val19", 300))
+    cohort = write_cohort(tmp_path, "other_year", ["synthetic_train1", "synthetic_hold", "synthetic_2023",
+                                                   "synthetic_other_year"], ["synthetic_val19"])
+    manifest = reprepare({**bound, "cohort": cohort}, tmp_path, "control_counts")
+    assert "synthetic_other_year" in manifest["forbidden_tiles"]
+    assert "synthetic_other_year" not in manifest["inventory"]
+    assert manifest["counts"]["protected_points_in_training_footprints"] == 0
+    assert manifest["counts"]["protected_points_in_control_training_footprints"] == 22
+    assert manifest["counts"]["control_training_tiles_without_footprint"] == 0
+    truncated_npz(Path(inputs["data_dir"]) / "synthetic_other_year.npz")
+    manifest = reprepare({**bound, "cohort": cohort}, tmp_path, "control_counts_truncated")
+    assert manifest["counts"]["protected_points_in_control_training_footprints"] == 11
+    assert manifest["counts"]["control_training_tiles_without_footprint"] == 1
+    save_tile(Path(inputs["data_dir"]) / "synthetic_other_year.npz", 2, drop=("easting", "northing"))
+    with pytest.raises(ValueError, match="lacks geometry"):
+        reprepare({**bound, "cohort": cohort}, tmp_path, "refused")
+    assert not (tmp_path / "refused").exists()
+
+
+def test_evaluation_scores_every_protected_point_and_the_clean_subset(prepared, tmp_path):
+    """Points inside a training footprint count in crop_confusion only; an unflagged
+    holdout index refuses before any inference."""
+    from scripts import run_r5_tessera as runner
+    inputs, _, _ = prepared
+    save_tile(Path(inputs["data_dir"]) / "synthetic_hold.npz", 1, easting=100)
+    bound = with_truth(inputs, tmp_path, "outside", protected=rows("synthetic_val19", 300))
+    bundle = reprepare(bound, tmp_path, "inside_bundle")
+    runtime = {"image": "synthetic-cpu-fixture", "source_git_sha": "test-only"}
+    record = runner.evaluate_baseline(bundle, tmp_path / "eval", bundle_sha256="0" * 64,
+                                      runtime=runtime, device="cpu")
+    every, clean = np.asarray(record["crop_confusion"]), np.asarray(record["crop_confusion_clean"])
+    assert every.sum() == 22 and clean.sum() == 11 and (clean <= every).all()
+    predictions = pd.read_parquet(tmp_path / "eval/crop_predictions.parquet")
+    assert set(predictions.tile_name[predictions.in_training_footprint]) == {"synthetic_hold"}
+    holdout = pd.read_parquet(bundle["indices"]["holdout.parquet"]["path"])
+    outside = holdout[~holdout.in_training_footprint].sort_values(pilot.KEYS)
+    assert record["crop_clean_keys_sha256"] == pilot.digest(
+        outside[[*pilot.KEYS, "Year", "row", "col"]].to_json(orient="records").encode())
+    for change in ("dropped", "int8"):
+        unflagged = tmp_path / f"unflagged_{change}.parquet"
+        (holdout.drop(columns="in_training_footprint") if change == "dropped"
+         else holdout.astype({"in_training_footprint": "int8"})).to_parquet(unflagged, index=False)
+        tampered = dict(bundle, indices=dict(bundle["indices"], **{"holdout.parquet": pilot.identity(unflagged)}))
+        with pytest.raises(ValueError, match="must flag each protected point"):
+            runner.evaluate_baseline(tampered, tmp_path / f"eval_{change}", bundle_sha256="0" * 64,
+                                     runtime=runtime, device="cpu")
+        assert not (tmp_path / f"eval_{change}").exists()
+
+
 def score_pair():
     """A control record and a trained R5 record over the same evaluation."""
     cm = np.zeros((28, 28), np.int64)
     for c in pilot.CROP_CLASSES:
         cm[c, c], cm[c, 0] = 9, 1
+    # Outside every training footprint: seven correct points per crop. The other two
+    # correct points and the one error lie inside a footprint.
+    clean = np.zeros((28, 28), np.int64)
+    clean[list(pilot.CROP_CLASSES), list(pilot.CROP_CLASSES)] = 7
     base = {"schema": pilot.SCHEMA, "embedding_source": pilot.TESSERA_SOURCE,
             "metric_version": pilot.SEGMENTATION_METRIC_VERSION, "device": pilot.DEVICE,
-            "crop_confusion": cm.tolist(), "lulc_confusion": np.eye(28, dtype=int).tolist()}
+            "crop_confusion": cm.tolist(), "crop_confusion_clean": clean.tolist(),
+            "lulc_confusion": np.eye(28, dtype=int).tolist()}
     for field in pilot.EVALUATION_IDENTITY_FIELDS:
         base[field] = pilot.digest(field.encode())
     control = dict(base, arm="im023_control", training_mode="baseline",
@@ -886,6 +973,40 @@ def test_acceptance_uses_fixed_success_criterion():
     r5["lulc_confusion"][1][1] = 0
     r5["lulc_confusion"][1][0] = 1
     assert not pilot.compare(control, r5)["passed"]
+
+
+def test_acceptance_reports_the_clean_subset_beside_the_fixed_criterion():
+    """Crop accuracy outside training footprints is reported; the criterion uses every point."""
+    control, r5 = score_pair()
+    assert pilot.compare(control, r5)["crop_accuracy_delta_clean"] == 0   # R5 fixed an inside error
+    # R5 also fixes a second inside error but misses one point outside every footprint.
+    for key, cells in (("crop_confusion", ((13, 13, 1), (13, 0, -1), (12, 12, -1), (12, 0, 1))),
+                       ("crop_confusion_clean", ((12, 12, -1), (12, 0, 1)))):
+        for row, col, change in cells:
+            r5[key][row][col] += change
+    result = pilot.compare(control, r5)
+    assert result["passed"] and result["crop_accuracy_delta"] == pytest.approx(1 / 110)
+    assert result["crop_accuracy_delta_clean"] == pytest.approx(-1 / 77)
+    assert result["scores"]["im023_control"]["crop_accuracy_clean"] == 1.0
+
+
+@pytest.mark.parametrize("change, message", [
+    ("superset", "subset of all protected points"),
+    ("support", "different target support"),
+    ("missing_crop", "crop_confusion_clean must cover all 11 crops"),
+])
+def test_acceptance_refuses_an_inconsistent_clean_confusion(change, message):
+    control, r5 = score_pair()
+    if change == "superset":
+        for record in (control, r5):
+            record["crop_confusion_clean"][13][0] += 5
+    elif change == "support":
+        r5["crop_confusion_clean"][13][13] -= 1
+    else:
+        for record in (control, r5):
+            record["crop_confusion_clean"][14] = [0] * 28
+    with pytest.raises(ValueError, match=message):
+        pilot.compare(control, r5)
 
 
 def lulc_drop(control, r5, moved: int, per_class: int) -> dict:
@@ -1332,6 +1453,9 @@ def test_r5_against_the_control_through_one_evaluator(prepared, tmp_path, monkey
         assert record["vocabulary_sha256"] == pilot.digest(pilot.json_bytes(
             {c: UNIFIED_CLASSES[c] for c in range(28)}))
         assert np.asarray(record["crop_confusion"]).sum() == 11
+        assert record["crop_confusion_clean"] == record["crop_confusion"]
+        predictions = pd.read_parquet(tmp_path / name / "crop_predictions.parquet")
+        assert predictions.in_training_footprint.dtype == bool and not predictions.in_training_footprint.any()
         assert np.asarray(record["lulc_confusion"]).sum() == 56 * 56
         assert (tmp_path / name / "record.json").is_file()
     for field in pilot.EVALUATION_IDENTITY_FIELDS:

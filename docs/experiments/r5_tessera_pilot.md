@@ -22,6 +22,17 @@ validation labels and evaluator/runtime. The comparator recalculates both
 metrics from confusion matrices and rejects missing or unequal identity hashes
 or target supports. Its 1e-12 mIoU boundary tolerance covers float arithmetic.
 
+Crop accuracy is also reported on the protected points that lie outside every
+footprint of R5's training tiles (Tobias, 2026-12-15), with its own key digest
+and paired support. That figure is reported beside the criterion; it does not
+change it. On ice, 246 of the 1,064 protected points lie inside a footprint of
+R5's training tiles (238 from 2022, 8 from 2018), none in a training tile of
+its own year; the remaining 818 cover all 11 crops. The control trained on the
+whole cohort, including the tiles R5 leaves out because they hold protected
+points, so the clean subset is not to be read as unseen by the control: the
+bundle counts the protected points inside the control's training footprints
+too.
+
 The historical crop OOF table used retired v1 embeddings. The historical R4
 mIoU v2 rescore changed the metric, not the embedding dataset or validation
 membership. Neither is a reproducible promoted-v2 baseline. Keep those results
@@ -190,8 +201,13 @@ let the inputs pass. The guards in `prepare`:
   sampled tile per training tile. That equals 881/1323 only for these N.
   The validation count leaves no trace in the log and cannot be recovered.
   The bundle records both counts.
-- A protected crop point inside any training-tile footprint, whatever the
-  tile's name or year, refuses. If it fires, Tobias decides what happens.
+- **Protected points inside training footprints: report** (Tobias,
+  2026-12-15). A protected crop point inside any footprint of R5's training
+  tiles, whatever the tile's name or year, is flagged in `holdout.parquet`
+  (`in_training_footprint`), listed as (point ID, year) and counted per year
+  in the bundle, and still scored. The points outside must cover all 11
+  crops, since their accuracy is reported too. The points inside the
+  control's training footprints (the whole cohort) are counted, not flagged.
   Overlap between training and validation footprints is reported as a
   count, not refused: the control's split has the same.
 - **`frame_2016`: report** (Tobias, 2026-12-10), under the declared policy

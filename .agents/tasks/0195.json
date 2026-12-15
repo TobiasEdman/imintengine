@@ -2,12 +2,13 @@
   "id": "0195",
   "subject": "Re-pin the R5 Jobs to the image built from the TESSERA-defect report",
   "description": "#192 (task 0194) landed R5's report-only handling of TESSERA defects on training and validation tiles as 94d852c; build-pipeline-images publishes its sealed image (run 49510406972). Re-pin k8s/r5 (image digest and SOURCE_GIT_SHA), as task 0193 did. Tobias gave the go to train R5 on 2026-12-10. Not in scope: running any Job.",
-  "status": "claimed",
+  "status": "completed",
   "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
   "branch": "agent/te/claude/r5-repin-defects",
   "created_at": "2026-12-15T10:16:51Z",
-  "updated_at": "2026-12-15T10:16:56Z",
+  "updated_at": "2026-12-15T21:08:30Z",
   "claimed_by": "te-claude",
   "runtime": "claude",
-  "claimed_at": "2026-12-15T10:16:56Z"
+  "claimed_at": "2026-12-15T10:16:56Z",
+  "completed_at": "2026-12-15T21:08:30Z"
 }

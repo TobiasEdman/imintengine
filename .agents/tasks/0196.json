@@ -1,0 +1,13 @@
+{
+  "id": "0196",
+  "subject": "Report protected LUCAS points inside R5 training footprints and score both sets",
+  "description": "r5-prepare (2026-12-10b) refused: 246 of 1,064 protected crop points lie inside training-tile footprints (none in a training tile of its own year). Tobias decided on 2026-12-15: report, and score both sets. prepare flags each protected point in holdout.parquet and lists and counts the inside points; the evaluator and the comparison report crop accuracy on all protected points (the fixed criterion) and on those outside every training footprint. Not in scope: the image rebuild, re-pinning the k8s/r5 Jobs, or running any Job.",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/r5-holdout-report",
+  "created_at": "2026-12-15T21:08:39Z",
+  "updated_at": "2026-12-15T21:08:43Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-15T21:08:43Z"
+}
