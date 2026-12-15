@@ -41,6 +41,37 @@ def test_committed_scope_covers_the_fire_tab_grid_with_two_untied_windows():
     assert {r['year'] for r in SCOPE['blocks']} == set(SCOPE['years']) == set(lclu.YEARS)
 
 
+def test_committed_kvarn_scope_covers_the_training_area_with_twelve_untied_windows():
+    """Kvarn (task 0197): the OSM outline's box, 3x4 windows with at least 755 m of context."""
+    scope = json.loads((ROOT / 'config/lclu/kvarn.json').read_text())
+    bounds, grids, assignment = fire.check_scope(scope)
+    assert bounds == fire.KVARN_AOI_3006 == (517650, 6492940, 526850, 6506440)
+    assert assignment.shape == (1350, 920) and len(grids) == 12
+    assert set(np.unique(assignment).tolist()) == set(range(12))   # every window carries pixels
+    height, width = assignment.shape
+    x = bounds[0] + 10 * (np.arange(width) + 0.5)
+    y = bounds[3] - 10 * (np.arange(height) + 0.5)
+    for i, grid in enumerate(grids):
+        b = grid.bounds(lclu.OUTPUT_SIZE)
+        rows, cols = np.nonzero(assignment == i)
+        context = np.minimum.reduce([x[cols] - b['west'], b['east'] - x[cols],
+                                     y[rows] - b['south'], b['north'] - y[rows]])
+        assert context.min() >= 755
+    assert scope['mgrs_tiles'] == ['33VWE', '33VWF'] and 'mgrs_tile' not in scope
+    assert scope['vpp_index_by_year'] == {str(y): 'vpp_wekeo/index.json' for y in range(2017, 2025)}
+    plan = {p['year']: p for p in fire.year_plan(scope, list(lclu.YEARS), Path('/data'))}
+    assert plan[2025]['vpp_year'] == 2024 and plan[2025]['vpp_year_substituted']
+    blocks = {year: [r for r in scope['blocks'] if r['year'] == year] for year in scope['years']}
+    assert set(blocks) == set(lclu.YEARS) and all(len(rows) == 9 for rows in blocks.values())
+
+
+def test_area_scopes_differ_only_in_their_area_fields():
+    assert set(fire.AREAS) == {'fire', 'kvarn'}
+    assert fire.AREAS['fire']['scope'] == fire.SCOPE
+    for spec in fire.AREAS.values():
+        fire.assign_windows(spec['aoi'], fire.window_grids(spec['windows']))   # no gaps, no ties
+
+
 def test_assignment_rejects_ties_gaps_and_off_lattice_centres():
     # Symmetric centres put the split on row 279's pixel centre.
     with pytest.raises(ValueError, match='Ambiguous'):

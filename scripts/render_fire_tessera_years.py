@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Per-year TESSERA R4 land-cover maps for the fire showcase AOI (task 0151).
+"""Per-year TESSERA R4 land-cover maps for a fixed AOI: the fire showcase
+(task 0151) and Kvarn's training area (task 0197), one scope file each.
 
 Every class comes from the annual LCLU service's own path: ``stage`` (the
 municipality campaign's staging) pins and qualifies one year's sources, and
 ``LcluService.run`` prepares, validates, classifies and exports each 504 px
 window exactly as an API request does. This script adds only the AOI window
-layout, the stitch of those exported GeoTIFFs onto the fire tab's 267x559
-grid, and the MANIFEST.
+layout, the stitch of those exported GeoTIFFs onto the AOI grid, and the
+MANIFEST.
 
 TESSERA and HR-VPP come from the map year, except where
 ``lclu.VPP_YEAR_SUBSTITUTIONS`` names another HR-VPP year (2025 -> 2024); the
@@ -16,9 +17,10 @@ coverage or TESSERA blocks; the checkpoint, forestry/markfukt mirror and DEM
 are checked by ``stage`` and the service, so a problem there fails the run
 during staging of the first year.
 
-  scope   write config/lclu/fire_karbole.json from the pinned TESSERA registry
+  scope   write an area's scope file (AREAS) from the pinned TESSERA registry
           (operator machine; needs pyarrow, like inventory_lclu_demo.py)
-  render  stage, classify and stitch (k8s/fire-tessera-render-job.yaml)
+  render  stage, classify and stitch (k8s/fire-tessera-render-job.yaml,
+          k8s/kvarn-tessera-render-job.yaml)
 """
 from __future__ import annotations
 
@@ -60,6 +62,28 @@ FIRE_VPP_INDEX = {2017: 'vpp_wekeo_fire/index.json', 2018: 'vpp_wekeo/index.json
                   2019: 'vpp_wekeo_fire/index.json', 2020: 'vpp_wekeo_fire/index.json',
                   2021: 'vpp_wekeo/index.json', 2022: 'vpp_wekeo/index.json',
                   2023: 'vpp_wekeo_fire/index.json', 2024: 'vpp_wekeo/index.json'}
+# Kvarn: Prästtomta övnings- och skjutfält (OSM way 495908363, military=danger_area,
+# Motala kommun; © OpenStreetMap contributors, ODbL), its bounding box on the 10 m
+# lattice (9200 x 13500 m, 72.6 km² polygon).
+KVARN_AOI_3006 = (517650, 6492940, 526850, 6506440)
+# A 3x4 grid spaced 3540 m: every AOI pixel keeps at least 755 m of model context,
+# and the splits (centre ± 1770 m) fall on pixel edges, so no pixel is tied.
+KVARN_WINDOWS_3006 = tuple((east, north) for north in (6505000, 6501460, 6497920, 6494380)
+                           for east in (518710, 522250, 525790))
+# The 512 px inputs span S2 tiles 33VWE and 33VWF; /data/vpp_wekeo held both,
+# all five season-1 metrics, for 2017-2024 on 2026-12-15 (read-only check), and
+# staging (select_vpp) mosaics them.
+KVARN_VPP_INDEX = {year: 'vpp_wekeo/index.json' for year in range(2017, 2025)}
+
+# Per area: the scope's name, task, AOI, windows, MGRS entry, HR-VPP caches and default file.
+AREAS = {
+    'fire': {'name': 'Kårbölebranden', 'task': '0151', 'aoi': FIRE_AOI_3006,
+             'windows': FIRE_WINDOWS_3006, 'mgrs': {'mgrs_tile': FIRE_MGRS_TILE},
+             'vpp_index': FIRE_VPP_INDEX, 'scope': SCOPE},
+    'kvarn': {'name': 'Kvarn', 'task': '0197', 'aoi': KVARN_AOI_3006,
+              'windows': KVARN_WINDOWS_3006, 'mgrs': {'mgrs_tiles': ['33VWE', '33VWF']},
+              'vpp_index': KVARN_VPP_INDEX, 'scope': ROOT / 'config/lclu/kvarn.json'},
+}
 STITCH_RULE = ('Each AOI pixel takes the class from the exported window whose centre is '
                'nearest (Chebyshev distance), i.e. the one giving it the most context; '
                'the layout has no ties.')
@@ -360,8 +384,8 @@ def render(scope_path: Path, years: list[int], data: Path, out: Path, run_id: st
     return run
 
 
-def build_scope(registry: Path) -> dict:
-    """The fire scope from the campaign's pinned TESSERA v1 registry (no network)."""
+def build_scope(registry: Path, area: str = 'fire') -> dict:
+    """An area's scope (AREAS) from the campaign's pinned TESSERA v1 registry (no network)."""
     from pyproj import Transformer
     from rasterio.warp import transform_bounds
     from shapely.geometry import box
@@ -370,8 +394,9 @@ def build_scope(registry: Path) -> dict:
     campaign = json.loads((ROOT / 'config/lclu/municipalities.json').read_text())
     if lclu.public_identity(file_identity(registry)) != campaign['registry']:
         raise ValueError('Registry differs from the campaign pin')
-    grids = window_grids(FIRE_WINDOWS_3006)
-    assign_windows(FIRE_AOI_3006, grids)
+    spec = AREAS[area]
+    grids = window_grids(spec['windows'])
+    assign_windows(spec['aoi'], grids)
     region = input_union(grids)
     wgs = transform_bounds('EPSG:3006', 'EPSG:4326', *region, densify_pts=41)
     rows = sorted((r for r in registry_rows(registry, wgs, lclu.YEARS)
@@ -381,21 +406,21 @@ def build_scope(registry: Path) -> dict:
     if not all(map(block_complete, rows)) or {r['year'] for r in rows} != set(lclu.YEARS):
         raise ValueError('Registry lacks complete TESSERA blocks for some year')
     to_wgs = Transformer.from_crs(3006, 4326, always_xy=True).transform
-    west, south, east, north = FIRE_AOI_3006
+    aoi = spec['aoi']
+    west, south, east, north = aoi
     ring = [list(to_wgs(x, y)) for x, y in
             ((west, south), (east, south), (east, north), (west, north), (west, south))]
     return {
-        'version': 1, 'name': 'Kårbölebranden', 'task': '0151',
-        'aoi': {'crs': 'EPSG:3006', 'bounds_3006': list(FIRE_AOI_3006),
-                'shape': list(aoi_shape(FIRE_AOI_3006)),
-                'transform': list(aoi_transform(FIRE_AOI_3006))[:6]},
-        'windows_center_3006': [list(c) for c in FIRE_WINDOWS_3006],
+        'version': 1, 'name': spec['name'], 'task': spec['task'],
+        'aoi': {'crs': 'EPSG:3006', 'bounds_3006': list(aoi), 'shape': list(aoi_shape(aoi)),
+                'transform': list(aoi_transform(aoi))[:6]},
+        'windows_center_3006': [list(c) for c in spec['windows']],
         'bounds_3006': list(region), 'buffer_m': 0,
         # stage() reads the qualified area from 'municipality'; here it is the AOI.
-        'municipality': {'type': 'Feature', 'properties': {'name': 'Kårbölebranden'},
+        'municipality': {'type': 'Feature', 'properties': {'name': spec['name']},
                          'geometry': {'type': 'Polygon', 'coordinates': [ring]}},
-        'mgrs_tile': FIRE_MGRS_TILE,
-        'vpp_index_by_year': {str(y): index for y, index in FIRE_VPP_INDEX.items()},
+        **spec['mgrs'],
+        'vpp_index_by_year': {str(y): index for y, index in spec['vpp_index'].items()},
         'years': list(lclu.YEARS),
         'registry': campaign['registry'], 'registry_url': campaign['registry_url'],
         'blocks': rows,
@@ -406,9 +431,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
-    scope = commands.add_parser('scope', help='write the fire scope from the pinned registry')
+    scope = commands.add_parser('scope', help="write an area's scope from the pinned registry")
     scope.add_argument('--registry', type=Path, required=True, help='TESSERA v1 manifest.parquet')
-    scope.add_argument('--output', type=Path, default=SCOPE)
+    scope.add_argument('--area', choices=sorted(AREAS), default='fire')
+    scope.add_argument('--output', type=Path, help="default: the area's scope file")
     maps = commands.add_parser('render', help='stage, classify and stitch the years')
     maps.add_argument('--scope', type=Path, default=SCOPE)
     maps.add_argument('--years', type=int, nargs='+', required=True)
@@ -421,7 +447,8 @@ def main() -> None:
                       help='where --out lives, recorded in the MANIFEST (e.g. PVC:subPath)')
     args = parser.parse_args()
     if args.command == 'scope':
-        lclu.write_json(args.output, build_scope(args.registry.resolve()))
+        lclu.write_json(args.output or AREAS[args.area]['scope'],
+                        build_scope(args.registry.resolve(), args.area))
         return
     run_args = {'scope': str(args.scope), 'years': args.years, 'data': str(args.data),
                 'out': str(args.out), 'output_location': args.output_location,
