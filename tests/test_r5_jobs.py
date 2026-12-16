@@ -27,7 +27,7 @@ from tests.test_im023_lucas_heldout_jobs import CPU_NODES  # noqa: E402
 
 DIRECTORY = REPO / "k8s" / "r5"
 STEPS = ("prepare", "produce", "probe", "train", "evaluate-control", "evaluate-r5", "compare")
-BASE = "/cephfs/r5/2026-12-10b"
+BASE = "/cephfs/r5/2026-12-10c"
 #: Where each step runs: an accelerator label, or the ice CPU workers.
 NODE = {"prepare": None, "produce": "nvidia-gtx-2080ti", "probe": "nvidia-h100",
         "train": "nvidia-h100", "evaluate-control": "nvidia-gtx-2080ti",
@@ -168,7 +168,7 @@ def test_data_is_read_only_except_one_new_step_directory():
         assert data[0] == {"name": "data", "mountPath": "/cephfs", "readOnly": True}
         (out,) = data[1:]
         assert not out.get("readOnly") and out == {
-            "name": "data", "mountPath": f"{BASE}/{step}", "subPath": f"r5/2026-12-10b/{step}"}, step
+            "name": "data", "mountPath": f"{BASE}/{step}", "subPath": f"r5/2026-12-10c/{step}"}, step
         assert {m["name"] for m in mounts} <= {"data", "scratch", "dshm"}
         assert re.search(rf"^OUT={re.escape(out['mountPath'])}$", script(doc), re.M), step
 

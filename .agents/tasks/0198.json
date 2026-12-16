@@ -1,0 +1,13 @@
+{
+  "id": "0198",
+  "subject": "Re-pin the R5 Jobs to the holdout-report image and move the run to 2026-12-10c",
+  "description": "#194 (task 0196) landed R5's report of protected points inside training footprints as f899a25; build-pipeline-images publishes its sealed image (run 49662384840). Re-pin k8s/r5 (image digest and SOURCE_GIT_SHA), as task 0195 did, and move the run to /cephfs/r5/2026-12-10c/: the 2026-12-15 prepare attempt left cohort.json and inputs.json in 2026-12-10b/prepare, kept as evidence. Tobias gave the go to train R5 on 2026-12-10. Not in scope: running any Job.",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/r5-repin-holdout",
+  "created_at": "2026-12-16T05:28:48Z",
+  "updated_at": "2026-12-16T05:28:50Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-16T05:28:50Z"
+}
