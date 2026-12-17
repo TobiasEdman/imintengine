@@ -16,7 +16,8 @@ set -euo pipefail
 
 ENV_NAME=${1:-${IMINT_ENV:-dev}}
 case "$ENV_NAME" in dev|test|prod) ;; *) echo "usage: $0 [dev|test|prod]"; exit 2;; esac
-# The main checkout (env.py finds config/environments there, not in a worktree).
+# The main checkout's env file: imint.config.env reads it for code run from the main
+# checkout, and scripts/download_lantmateriet_dtm.py reads it with --env-file.
 ROOT=$(dirname "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)")
 ENV_FILE="$ROOT/config/environments/$ENV_NAME.env"
 # A Markhöjdmodell grid 1+ tile (STAC collection dtm-cog), used only to test the login.
@@ -29,7 +30,9 @@ read -r -s -p "Lantmäteriet password: " pass; echo
 [ -n "$user" ] && [ -n "$pass" ] || { echo "ABORT: empty username or password"; exit 1; }
 case "$user$pass" in *"'"*) echo "ABORT: a single quote in the username or password is not supported"; exit 1;; esac
 
-status=$(printf 'user = "%s:%s"\n' "$user" "$pass" | curl -s -K - -r 0-0 -o /dev/null -w '%{http_code}' "$PROBE_URL")
+curl_quote() { local s=${1//\\/\\\\}; printf '%s' "${s//\"/\\\"}"; }   # escape \ and " for curl -K
+status=$(printf 'user = "%s:%s"\n' "$(curl_quote "$user")" "$(curl_quote "$pass")" \
+         | curl -sS -K - -r 0-0 -o /dev/null -w '%{http_code}' "$PROBE_URL" || true)   # 000 if unreachable
 echo "GET (1 byte) $PROBE_URL -> HTTP $status"
 case "$status" in
   200|206) ;;
@@ -46,7 +49,7 @@ esac
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 chmod 600 "$tmp"
-grep -v -E '^(LANTMATERIET_USER|LANTMATERIET_PASSWORD)=' "$ENV_FILE" > "$tmp" || true
+grep -v -E '^(LANTMATERIET_USER|LANTMATERIET_PASSWORD)=' "$ENV_FILE" > "$tmp" || [ $? -eq 1 ]   # 1 = no other lines; 2 = read error
 printf "LANTMATERIET_USER='%s'\nLANTMATERIET_PASSWORD='%s'\n" "$user" "$pass" >> "$tmp"
 mv "$tmp" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
