@@ -77,6 +77,9 @@ OPTIONAL_SECRETS: tuple[tuple[str, str], ...] = (
     ("SKG_ENDPOINT_AVVERKNING", "set in <env>.env if SKS fetch is needed"),
     ("COLONYOS_API_KEY",        "required only for ColonyOS submissions"),
     ("COLONYOS_PROJECT",        "required only for ColonyOS submissions"),
+    ("LANTMATERIET_USER",       "<env>.env via scripts/set_lantmateriet_login.sh; "
+                                "read by scripts/download_lantmateriet_dtm.py"),
+    ("LANTMATERIET_PASSWORD",   "<env>.env via scripts/set_lantmateriet_login.sh"),
 )
 
 # Pattern used to redact anything that *looks* like a credential value in
@@ -111,6 +114,8 @@ class Secrets:
     SKG_ENDPOINT_AVVERKNING: Optional[str] = None
     COLONYOS_API_KEY: Optional[str] = None
     COLONYOS_PROJECT: Optional[str] = None
+    LANTMATERIET_USER: Optional[str] = None
+    LANTMATERIET_PASSWORD: Optional[str] = None
 
     # Metadata — not a secret
     env_name: str = field(default="unknown")
