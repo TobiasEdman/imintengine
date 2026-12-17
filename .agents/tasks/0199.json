@@ -1,10 +1,13 @@
 {
   "id": "0199",
-  "subject": "Lantmäteriet höjddata: optional login and a verified DTM download script",
+  "subject": "Lantm\u00e4teriet h\u00f6jddata: optional login and a verified DTM download script",
   "description": "Add optional LANTMATERIET_USER/PASSWORD secrets with lantmateriet_auth(), scripts/set_lantmateriet_login.sh (tests a login with a one-byte GET before storing it in the gitignored env file) and scripts/download_lantmateriet_dtm.py (STAC dtm-cog search, sha256-verified download, MANIFEST.json). Tobias asked to keep them although the direct login does not work for us yet: the personal Geotorget login gets 403 and no organisation systemkonto is available, so the scripts say so and point to SLU GET, where the Kvarn DTM came from on 2026-12-17. Not in scope: any download, any secret value.",
-  "status": "pending",
+  "status": "claimed",
   "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
   "branch": "agent/te/claude/lantmateriet-dtm",
   "created_at": "2026-12-17T10:59:10Z",
-  "updated_at": "2026-12-17T10:59:10Z"
+  "updated_at": "2026-12-17T10:59:54Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-17T10:59:54Z"
 }
