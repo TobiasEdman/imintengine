@@ -77,6 +77,9 @@ OPTIONAL_SECRETS: tuple[tuple[str, str], ...] = (
     ("SKG_ENDPOINT_AVVERKNING", "set in <env>.env if SKS fetch is needed"),
     ("COLONYOS_API_KEY",        "required only for ColonyOS submissions"),
     ("COLONYOS_PROJECT",        "required only for ColonyOS submissions"),
+    ("LANTMATERIET_USER",       "<env>.env via scripts/set_lantmateriet_login.sh; "
+                                "Lantmäteriet höjddata downloads (dl1.lantmateriet.se)"),
+    ("LANTMATERIET_PASSWORD",   "<env>.env via scripts/set_lantmateriet_login.sh"),
 )
 
 # Pattern used to redact anything that *looks* like a credential value in
@@ -111,6 +114,8 @@ class Secrets:
     SKG_ENDPOINT_AVVERKNING: Optional[str] = None
     COLONYOS_API_KEY: Optional[str] = None
     COLONYOS_PROJECT: Optional[str] = None
+    LANTMATERIET_USER: Optional[str] = None
+    LANTMATERIET_PASSWORD: Optional[str] = None
 
     # Metadata — not a secret
     env_name: str = field(default="unknown")
@@ -125,6 +130,16 @@ class Secrets:
     def des_bearer(self) -> Optional[str]:
         """Return ``Bearer <token>`` if DES_TOKEN is set, else None."""
         return f"Bearer {self.DES_TOKEN}" if self.DES_TOKEN else None
+
+    def lantmateriet_auth(self) -> Optional[tuple[str, str]]:
+        """HTTP Basic auth for Lantmäteriet's höjddata files, or None when not configured.
+
+        The STAC catalogue (api.lantmateriet.se/stac-hojd/v1) is open; the data
+        files themselves (dl1.lantmateriet.se/hojd/data/...) require the login.
+        """
+        if self.LANTMATERIET_USER and self.LANTMATERIET_PASSWORD:
+            return self.LANTMATERIET_USER, self.LANTMATERIET_PASSWORD
+        return None
 
 
 # ── Loader ──────────────────────────────────────────────────────────────────
