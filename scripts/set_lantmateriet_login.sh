@@ -46,9 +46,9 @@ esac
 
 # The new file is built outside the repository (a temp file next to the env file
 # would not be gitignored) and removed if anything fails before it is moved.
+# mktemp creates it with mode 600.
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-chmod 600 "$tmp"
 grep -v -E '^(LANTMATERIET_USER|LANTMATERIET_PASSWORD)=' "$ENV_FILE" > "$tmp" || [ $? -eq 1 ]   # 1 = no other lines; 2 = read error
 printf "LANTMATERIET_USER='%s'\nLANTMATERIET_PASSWORD='%s'\n" "$user" "$pass" >> "$tmp"
 mv "$tmp" "$ENV_FILE"

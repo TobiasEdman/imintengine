@@ -46,8 +46,10 @@ def checkout(tmp_path):
 
 def run(checkout, status: str, answers: str, curl_exit: int = 0):
     repo, _, bin_dir, tmp_path = checkout
+    temp_dir = tmp_path / "mktemp"   # where the script's temp file goes, so a test can see it removed
+    temp_dir.mkdir(exist_ok=True)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_STATUS": status,
-           "FAKE_EXIT": str(curl_exit),
+           "FAKE_EXIT": str(curl_exit), "TMPDIR": str(temp_dir),
            "FAKE_CONFIG": str(tmp_path / "curl-config"), "FAKE_ARGV": str(tmp_path / "curl-argv")}
     env.pop("IMINT_ENV", None)
     return subprocess.run(["bash", str(repo / "scripts" / SCRIPT.name)], input=answers, text=True,
@@ -83,6 +85,26 @@ def test_script_refuses_a_rejected_login_and_leaves_the_file_unchanged(checkout,
     result = run(checkout, status, "geo-user\nwrong\n", curl_exit)
     assert result.returncode == 1 and f"HTTP {status}" in result.stdout and message in result.stdout
     assert env_file.read_text() == before
+
+
+@pytest.mark.parametrize("answers", ["geo'user\ngeo-password-value\n", "geo-user\npa'ss\n"])
+def test_script_refuses_a_single_quote_before_testing_the_login(checkout, answers):
+    _, env_file, _, tmp_path = checkout
+    before = env_file.read_text()
+    result = run(checkout, "206", answers)
+    assert result.returncode == 1 and "single quote" in result.stdout
+    assert env_file.read_text() == before and not (tmp_path / "curl-config").exists()   # curl never ran
+
+
+def test_script_keeps_the_env_file_when_it_cannot_be_read(checkout):
+    _, env_file, bin_dir, tmp_path = checkout
+    before = env_file.read_text()
+    fake_grep = bin_dir / "grep"   # exit 2 = read error, unlike exit 1 = no other lines
+    fake_grep.write_text("#!/bin/bash\nexit 2\n")
+    fake_grep.chmod(0o755)
+    result = run(checkout, "206", "geo-user\ngeo-password-value\n")
+    assert result.returncode != 0 and "Stored" not in result.stdout
+    assert env_file.read_text() == before and list((tmp_path / "mktemp").iterdir()) == []
 
 
 def test_script_refuses_an_env_file_that_is_not_gitignored(checkout):
