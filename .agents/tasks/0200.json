@@ -2,9 +2,12 @@
   "id": "0200",
   "subject": "Lantm\u00e4teriet scripts: close the six P3 nits from the #196 review",
   "description": "Follow-up to task 0199 (#196, a43dec2). Close the six P3 nits from the single-model delta review (comment 7805278801): the MANIFEST git_sha test fails outside a git checkout; the env-file parser docstring claims parity with imint.config.env; git_sha() describes the checkout's HEAD, not the script's commit; four untested guards (single-quote refusal, grep read error, duplicate file names, environment-over-env-file precedence); redundant chmod 600 in the login script; task 0199's description still names lantmateriet_auth(). Not in scope: any download, any secret value, behaviour changes beyond these nits.",
-  "status": "pending",
+  "status": "claimed",
   "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
   "branch": "agent/te/claude/lantmateriet-review-nits",
   "created_at": "2026-12-17T12:20:50Z",
-  "updated_at": "2026-12-17T12:20:50Z"
+  "updated_at": "2026-12-17T12:22:04Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-17T12:22:04Z"
 }
