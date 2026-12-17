@@ -3,6 +3,7 @@ import base64
 import hashlib
 import http.server
 import json
+import subprocess
 import threading
 
 import pytest
@@ -20,6 +21,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
     corrupt: set = set()     # file names served with one flipped byte
     truncate: set = set()    # file names whose connection closes halfway
     empty = False            # the search finds nothing
+    duplicate = False        # the second page repeats m0.tif's file name under another id
 
     def log_message(self, *args):
         pass
@@ -45,7 +47,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if Fake.empty:
             page = {"features": [], "links": []}
         elif body.get("page") == 2:
-            page = {"features": [self.item("m2.tif")], "links": []}
+            last = {**self.item("m0.tif"), "id": "m0-again"} if Fake.duplicate else self.item("m2.tif")
+            page = {"features": [last], "links": []}
         else:
             nxt = {"rel": "next", "href": f"http://127.0.0.1:{self.server.server_port}/search",
                    "method": "POST", "body": {**body, "page": 2}}
@@ -77,7 +80,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
 def server(monkeypatch):
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    Fake.seen, Fake.corrupt, Fake.truncate, Fake.empty = [], set(), set(), False
+    Fake.seen, Fake.corrupt, Fake.truncate, Fake.empty, Fake.duplicate = [], set(), set(), False, False
     monkeypatch.setenv("LANTMATERIET_USER", LOGIN[0])
     monkeypatch.setenv("LANTMATERIET_PASSWORD", LOGIN[1])
     yield f"http://127.0.0.1:{httpd.server_port}"
@@ -89,14 +92,15 @@ def run(url, *extra):
                      *extra])
 
 
-def test_downloads_every_page_verifies_and_writes_a_manifest(server, tmp_path, capsys):
+def test_downloads_every_page_verifies_and_writes_a_manifest(server, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(dtm, "git_sha", lambda: "a" * 40)   # the suite also runs outside a git checkout
     assert run(server, "--out", str(tmp_path)) == 0
     assert {p.name for p in tmp_path.iterdir()} == {"m0.tif", "m1.tif", "m2.tif", "MANIFEST.json"}
     assert all((tmp_path / name).read_bytes() == data for name, data in FILES.items())
     manifest = json.loads((tmp_path / "MANIFEST.json").read_text())
     assert [f["item"] for f in manifest["files"]] == ["m0", "m1", "m2"]   # sorted by id
     assert manifest["files"][0]["sha256"] == hashlib.sha256(FILES["m0.tif"]).hexdigest()
-    assert len(manifest["git_sha"]) == 40 and "--out" in manifest["argv"]
+    assert manifest["git_sha"] == "a" * 40 and "--out" in manifest["argv"]
     assert LOGIN[1] not in capsys.readouterr().out + (tmp_path / "MANIFEST.json").read_text()
 
 
@@ -137,6 +141,35 @@ def test_the_login_is_read_from_an_env_file(server, tmp_path, monkeypatch):
     env_file.write_text(f"DES_USER=other\nLANTMATERIET_USER='{LOGIN[0]}'\nLANTMATERIET_PASSWORD='{LOGIN[1]}'\n")
     assert run(server, "--out", str(tmp_path / "out"), "--env-file", str(env_file)) == 0
     assert {auth for _, auth in Fake.seen} == {GOOD}
+
+
+@pytest.mark.parametrize("environment, file_login", [
+    (LOGIN, ("geo-user", "wrong")),   # a complete environment wins over the file
+    ((LOGIN[0], None), LOGIN),        # a partial environment falls back to the file
+])
+def test_the_environment_comes_before_the_env_file(server, tmp_path, monkeypatch, environment, file_login):
+    if environment[1] is None:
+        monkeypatch.delenv("LANTMATERIET_PASSWORD")
+    monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("prompted"))
+    env_file = tmp_path / "dev.env"
+    env_file.write_text(f"LANTMATERIET_USER='{file_login[0]}'\nLANTMATERIET_PASSWORD='{file_login[1]}'\n")
+    assert run(server, "--out", str(tmp_path / "out"), "--env-file", str(env_file)) == 0
+    assert {auth for _, auth in Fake.seen} == {GOOD}
+
+
+def test_tiles_sharing_a_file_name_are_refused_before_any_download(server, tmp_path):
+    Fake.duplicate = True
+    with pytest.raises(ValueError, match=r"tiles share a file name: \['m0.tif'\]"):
+        run(server, "--out", str(tmp_path / "out"))
+    assert not (tmp_path / "out").exists() and Fake.seen == []
+
+
+@pytest.mark.parametrize("error", [OSError("no git"), subprocess.CalledProcessError(128, "git")])
+def test_git_sha_is_none_outside_a_git_checkout(monkeypatch, error):
+    def fail(*args, **kwargs):
+        raise error
+    monkeypatch.setattr(dtm.subprocess, "run", fail)
+    assert dtm.git_sha() is None
 
 
 @pytest.mark.parametrize("login, status, reason", [

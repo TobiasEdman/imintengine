@@ -111,7 +111,8 @@ def download(request: urllib.request.Request, target: Path, size: int, sha256: s
 
 
 def read_env_file(path: Path) -> dict[str, str]:
-    """The login keys from a KEY=VALUE file, one layer of matching quotes removed (as imint.config.env)."""
+    """The login keys from a KEY=VALUE file, read literally: one layer of matching quotes removed, no
+    escapes, no `export` or inline comments (as scripts/set_lantmateriet_login.sh writes it)."""
     found = {}
     for line in path.read_text().splitlines():
         key, sep, value = line.strip().partition("=")
@@ -137,7 +138,7 @@ def login_header(env_file: Path | None) -> str:
 
 
 def git_sha() -> str | None:
-    """This script's commit, or None outside a git checkout."""
+    """HEAD of the checkout the script runs from, or None outside a git checkout."""
     try:
         out = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "HEAD"],
                              capture_output=True, text=True, check=True)
