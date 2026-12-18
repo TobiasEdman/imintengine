@@ -2,12 +2,13 @@
   "id": "0201",
   "subject": "Kvarn: rule-based trafficability from SGU soil types and the 1 m DTM",
   "description": "Tobias's go 2026-12-18 (\"go with the integration of the soil and elevation data\"), on the layer proposed 2026-12-16. A script builds, per 10 m cell over an area grid, a ground type from SGU Jordarter (grundlager and ytlager) mapped onto FOI-R--5717--SE's three ground types (firm, dry and wet fine-grained; wet by SLU markfukt), slope from Lantm\u00e4teriet's 1 m DTM at FOI's 2.5 m, and forest density from mean stem spacing against vehicle width. It looks up FOI's tables 9-10 for the HMMWV and Marder models and writes a speed map, Go/No-Go and the limiting factor per vehicle, with a MANIFEST. Run locally on Kvarn's data; panels on the local demo page only. Not in scope: vehicle simulation, publishing the page, committing data or outputs, measured soil strength, winter conditions.",
-  "status": "claimed",
+  "status": "completed",
   "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
   "branch": "agent/te/claude/kvarn-trafficability",
   "created_at": "2026-12-18T11:34:13Z",
-  "updated_at": "2026-12-18T11:34:22Z",
+  "updated_at": "2026-12-18T14:20:47Z",
   "claimed_by": "te-claude",
   "runtime": "claude",
-  "claimed_at": "2026-12-18T11:34:22Z"
+  "claimed_at": "2026-12-18T11:34:22Z",
+  "completed_at": "2026-12-18T14:20:47Z"
 }
