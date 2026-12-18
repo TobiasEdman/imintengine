@@ -37,6 +37,7 @@ def test_the_config_holds_foi_tables_9_and_10():
     (lambda c: c['sgu_soil']['fine'].__setitem__('890', 'Urberg'), 'two soil kinds'),
     (lambda c: c.__setitem__('slope_resolution_m', 3), 'divide the 10 m cell'),
     (lambda c: c['forest_rule'].__setitem__('slow_go_speed_loss', 1.0), 'slow_go_speed_loss in'),
+    (lambda c: c['forest_rule'].__setitem__('slow_go_speed_loss', -0.1), 'slow_go_speed_loss in'),
     (lambda c: c['forest_rule'].__setitem__('slow_go_margin_m', 0), 'slow_go_margin_m must be'),
 ])
 def test_a_malformed_config_is_refused(tmp_path, change, message):
@@ -185,8 +186,9 @@ def test_forest_denser_than_the_vehicle_is_no_go_only_in_forest():
                                     (np.nan, 1, (tr.GO_OK, tr.GO_OK)), (1.0, 8, (tr.GO_OK, tr.GO_OK))]:
         got = tuple(int(run_assess([tr.FIRM], [3], v, spacing, land)[1][0, 0]) for v in (HMMWV, MARDER))
         assert got == expected, (spacing, land)
-    for vehicle in (HMMWV, MARDER):   # a spacing equal to the width still lets the vehicle through
-        assert run_assess([tr.FIRM], [3], vehicle, vehicle['width_m'], 1)[1][0, 0] == tr.GO_OK
+    for vehicle in (HMMWV, MARDER):   # a spacing equal to the width lets the vehicle through, slowly
+        _, go, factor = run_assess([tr.FIRM], [3], vehicle, vehicle['width_m'], 1)
+        assert (go[0, 0], factor[0, 0]) == (tr.GO_OK, tr.F_FOREST_SLOW)
     _, go, _ = run_assess([tr.FIRM], [3], HMMWV, 3.0, 1, diameter_cm=np.nan)   # no diameter: no forest rule
     assert go[0, 0] == tr.GO_OK
     speed, _, factor = run_assess([tr.FIRM], [3], MARDER, 2.0, 1)
@@ -278,8 +280,18 @@ def test_end_to_end_on_a_synthetic_area(area):
     assert manifest['summary']['hmmwv']['go'] == {'go': 0.8333, 'not_assessed': 0.1667}
     assert manifest['summary']['marder']['go'] == {'no_go': 0.1667, 'go': 0.6667, 'not_assessed': 0.1667}
     assert manifest['summary']['wet_fine_by_missing_markfukt'] is None   # no wet cell in this area
+    assert 'diameter' in manifest['inputs'] and manifest['summary']['forest_without_stem_data'] == 0
+    assert {key: manifest['parameters'][f'forest_{key}'] for key in ('slow_go_margin_m', 'slow_go_speed_loss')} == {
+        key: CONFIG['forest_rule'][key] for key in ('slow_go_margin_m', 'slow_go_speed_loss')}
     with pytest.raises(FileExistsError):   # an output directory is never reused
         tr.main(argv(area))
+
+
+def test_forest_without_a_diameter_is_counted(area):
+    write_raster(area['--diameter'], np.full((2, 4), np.nan, np.float32), W, N, 10.0, nodata=np.nan)
+    assert tr.main(argv(area)) == 0
+    summary = json.loads((area['--out'] / 'MANIFEST.json').read_text())['summary']
+    assert summary['forest_without_stem_data'] == 1.0   # the one forest cell has spacing but no diameter
 
 
 def test_missing_markfukt_share_of_wet_cells(area):
@@ -299,6 +311,8 @@ def shifted(path, dx=0.0, resolution=10.0, nodata='keep'):
 
 @pytest.mark.parametrize('break_input, message', [
     (lambda a: shifted(a['--stem-spacing'], dx=10.0), 'differs from the land cover'),
+    (lambda a: shifted(a['--diameter'], dx=10.0), 'differs from the land cover'),
+    (lambda a: shifted(a['--diameter'], nodata=-9999.0), 'nodata is -9999'),
     (lambda a: [shifted(a[key], resolution=20.0)
                 for key in ('--land-cover', '--stem-spacing', '--diameter', '--markfukt')],
      'expected a 10 m grid'),

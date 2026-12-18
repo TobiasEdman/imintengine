@@ -368,8 +368,8 @@ def main(argv: list[str] | None = None) -> int:
     wet = ground == WET
     summary['wet_fine_by_missing_markfukt'] = round(float(np.mean(markfukt[wet] == 0)), 4) if wet.any() else None
 
-    inputs = {'land_cover': args.land_cover, 'stem_spacing': args.stem_spacing, 'diameter': args.diameter,
-              'markfukt': args.markfukt,
+    inputs = {'land_cover': args.land_cover, 'stem_spacing': args.stem_spacing,
+              'diameter': args.diameter, 'markfukt': args.markfukt,
               'soil': args.soil, 'config': args.config, **({'area': args.area} if args.area else {})}
     manifest = {
         'task': '0201', 'source': config['source'], 'git_sha': git_sha(),
@@ -404,7 +404,8 @@ def main(argv: list[str] | None = None) -> int:
                   'the corridor rule of Rada et al. 2020 (No-Go if spacing - diameter - width < 0, SLOW GO up to '
                   'the margin); the SLOW GO speed loss is an assumption from one UAZ-469 test.',
                   'Stem spacing comes from basal area and the basal-area-weighted diameter, an upper '
-                  'estimate of the true spacing, so the forest rule errs towards Go.',
+                  'estimate of the true spacing, so the forest rule errs towards Go; the basal-area-weighted '
+                  'diameter, larger than the mean DBH the rule assumes, errs slightly the other way.',
                   'A Go cell\'s factor is the larger speed loss, ground type or slope; ties count as slope.',
                   'Tree override, boulders, ditches below 2.5 m, roads and winter conditions are not modelled.'],
     }
