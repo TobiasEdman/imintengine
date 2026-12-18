@@ -22,14 +22,19 @@ def test_the_config_holds_foi_tables_9_and_10():
     assert HMMWV['slopes_deg'] == [0, 5, 10, 15, 20, 25, 29, 33]
     assert HMMWV['speed_kmh']['firm'] == [60, 56, 53, 49, 45, 39, 29, None]
     assert MARDER['speed_kmh']['dry_fine'] == [38, 34, 29, 24, 19, 16, 12, 10]
+    # Running-gear widths, both from FOI: track (centre to centre) plus one tyre or track width.
+    assert HMMWV['width_m'] == pytest.approx(1.72 + 0.3175, abs=0.005)
     assert MARDER['width_m'] == pytest.approx(2.72 + 0.44)
+    assert CONFIG['sgu_soil']['firm'][28] == 'Postglacial finsand'   # codes become ints, names kept
 
 
 @pytest.mark.parametrize('change, message', [
     (lambda c: c['vehicles']['hmmwv']['speed_kmh']['firm'].__setitem__(3, None), 'only at the end'),
+    (lambda c: c['vehicles']['hmmwv']['speed_kmh'].__setitem__('firm', [60] + [None] * 7), 'only at the end'),
     (lambda c: c['vehicles']['marder']['slopes_deg'].reverse(), 'rise strictly'),
+    (lambda c: c['vehicles']['marder']['slopes_deg'].__setitem__(0, 1), 'from 0°'),
     (lambda c: c['vehicles']['marder']['speed_kmh'].pop('wet_fine'), 'cover exactly'),
-    (lambda c: c['sgu_soil']['fine'].append(890), 'two soil kinds'),
+    (lambda c: c['sgu_soil']['fine'].__setitem__('890', 'Urberg'), 'two soil kinds'),
     (lambda c: c.__setitem__('slope_resolution_m', 3), 'divide the 10 m cell'),
 ])
 def test_a_malformed_config_is_refused(tmp_path, change, message):
@@ -98,12 +103,14 @@ def test_the_dtm_mosaic_averages_onto_the_slope_grid_with_a_margin(tmp_path):
 
 
 def test_ground_type_combines_soil_moisture_and_land_cover():
-    rank = np.array([[1, 2, 2, 2, 2, 3, 4, 1, 1, 1, 1, 0]], np.uint8)
-    markfukt = np.array([[30, 30, 70, 0, 30, 30, 30, 30, 30, 30, 30, 30]], np.uint8)
-    land = np.array([[8, 8, 8, 8, 7, 8, 8, 10, 9, 23, 255, 8]], np.uint8)
+    rank = np.array([[1, 2, 2, 2, 2, 2, 2, 3, 4, 1, 1, 1, 1, 1, 0]], np.uint8)
+    markfukt = np.array([[30, 30, 49, 50, 101, 0, 30, 30, 30, 30, 30, 30, 30, 30, 30]], np.uint8)
+    land = np.array([[8, 8, 8, 8, 8, 8, 7, 8, 8, 10, 9, 23, 255, 0, 8]], np.uint8)
     names = [tr.GROUND[g] for g in tr.ground_type(land, rank, markfukt, CONFIG)[0]]
-    assert names == ['firm', 'dry_fine', 'wet_fine', 'wet_fine', 'wet_fine', 'organic', 'water',
-                     'water', 'developed', 'organic', 'no_data', 'no_data']
+    assert names == ['firm', 'dry_fine', 'dry_fine', 'wet_fine', 'wet_fine', 'wet_fine', 'wet_fine',
+                     'organic', 'water', 'water', 'developed', 'organic', 'no_data',
+                     'firm',   # land-cover background (0) takes the soil map's ground
+                     'no_data']
 
 
 def write_soil(path):
@@ -145,6 +152,8 @@ def test_speeds_follow_the_tables_and_name_the_larger_loss():
     assert np.allclose(speed[0], [7 + (4 - 7) / 3, 10]) and (go == tr.GO_OK).all()
     _, go, _ = run_assess([D], [33.5], MARDER)
     assert go[0, 0] == tr.NO_GO
+    _, _, factor = run_assess([D, F], [0, 10], MARDER)   # the Marder's best is its own firm 0° (40)
+    assert factor[0].tolist() == [tr.F_GROUND, tr.F_SLOPE]
 
 
 def test_forest_denser_than_the_vehicle_is_no_go_only_in_forest():
@@ -152,8 +161,12 @@ def test_forest_denser_than_the_vehicle_is_no_go_only_in_forest():
                                     (np.nan, 1, (tr.GO_OK, tr.GO_OK)), (1.0, 8, (tr.GO_OK, tr.GO_OK))]:
         got = tuple(int(run_assess([tr.FIRM], [3], v, spacing, land)[1][0, 0]) for v in (HMMWV, MARDER))
         assert got == expected, (spacing, land)
+    for vehicle in (HMMWV, MARDER):   # a spacing equal to the width still lets the vehicle through
+        assert run_assess([tr.FIRM], [3], vehicle, vehicle['width_m'], 1)[1][0, 0] == tr.GO_OK
     speed, _, factor = run_assess([tr.FIRM], [3], MARDER, 2.0, 1)
     assert np.isnan(speed[0, 0]) and factor[0, 0] == tr.F_FOREST
+    _, go, factor = run_assess([tr.FIRM], [31], HMMWV, 1.0, 1)   # dense forest and too steep: forest named
+    assert (go[0, 0], factor[0, 0]) == (tr.NO_GO, tr.F_FOREST)
 
 
 def test_water_organic_developed_and_missing_data():
@@ -166,7 +179,9 @@ def test_water_organic_developed_and_missing_data():
     assert (go[0, 0], factor[0, 0]) == (tr.NOT_ASSESSED, tr.F_NO_DATA)
 
 
-def test_end_to_end_on_a_synthetic_area(tmp_path):
+@pytest.fixture
+def area(tmp_path):
+    """Synthetic inputs on a 4 x 2 cell grid; the area polygon leaves the easternmost column out."""
     land = np.array([[8, 8, 1, 8], [8, 8, 9, 10]], np.uint8)   # forest on the bedrock at [0, 2]
     spacing = np.full((2, 4), np.nan, np.float32)
     spacing[0, 2] = 2.5   # wider than the HMMWV, narrower than the Marder
@@ -175,13 +190,19 @@ def test_end_to_end_on_a_synthetic_area(tmp_path):
     write_raster(tmp_path / 'markfukt.tif', np.full((2, 4), 30, np.uint8), W, N, 10.0, nodata=0)
     write_soil(tmp_path / 'soil.gpkg')
     write_dtm(tmp_path / 'dtm', W - 10, N + 10, 40)
-    area = tmp_path / 'area.gpkg'   # leaves the easternmost column outside
-    gpd.GeoDataFrame(geometry=[box(W, N - 20, W + 30, N)], crs='EPSG:3006').to_file(area, driver='GPKG')
-    out = tmp_path / 'out'
-    args = ['--land-cover', str(tmp_path / 'land.tif'), '--stem-spacing', str(tmp_path / 'spacing.tif'),
-            '--markfukt', str(tmp_path / 'markfukt.tif'), '--soil', str(tmp_path / 'soil.gpkg'),
-            '--dtm', str(tmp_path / 'dtm'), '--area', str(area), '--out', str(out)]
-    assert tr.main(args) == 0
+    gpd.GeoDataFrame(geometry=[box(W, N - 20, W + 30, N)], crs='EPSG:3006').to_file(tmp_path / 'area.gpkg')
+    return {'--land-cover': tmp_path / 'land.tif', '--stem-spacing': tmp_path / 'spacing.tif',
+            '--markfukt': tmp_path / 'markfukt.tif', '--soil': tmp_path / 'soil.gpkg', '--dtm': tmp_path / 'dtm',
+            '--area': tmp_path / 'area.gpkg', '--out': tmp_path / 'out'}
+
+
+def argv(inputs):
+    return [str(part) for pair in inputs.items() for part in pair]
+
+
+def test_end_to_end_on_a_synthetic_area(area):
+    out = area['--out']
+    assert tr.main(argv(area)) == 0
 
     def read(name):
         with rasterio.open(out / name) as src:
@@ -189,7 +210,8 @@ def test_end_to_end_on_a_synthetic_area(tmp_path):
             return src.read(1)
     assert [[tr.GROUND.get(g, 'outside') for g in row] for row in read('ground.tif')] == [
         ['organic', 'organic', 'firm', 'outside'], ['dry_fine', 'dry_fine', 'developed', 'outside']]
-    assert np.allclose(read('slope_deg.tif')[:, :3], np.degrees(np.arctan(0.1)), atol=1e-3)
+    slope = read('slope_deg.tif')
+    assert np.allclose(slope[:, :3], np.degrees(np.arctan(0.1)), atol=1e-3) and np.isnan(slope[:, 3]).all()
     assert read('go_hmmwv.tif').tolist() == [[tr.NOT_ASSESSED, tr.NOT_ASSESSED, tr.GO_OK, 255],
                                              [tr.GO_OK, tr.GO_OK, tr.NOT_ASSESSED, 255]]
     assert read('go_marder.tif')[0, 2] == tr.NO_GO and read('factor_marder.tif')[0, 2] == tr.F_FOREST
@@ -201,5 +223,46 @@ def test_end_to_end_on_a_synthetic_area(tmp_path):
         f'{kind}_{v}.tif' for kind in ('speed_kmh', 'go', 'factor') for v in ('hmmwv', 'marder')}
     assert manifest['summary']['hmmwv']['go'] == {'go': 0.5, 'not_assessed': 0.5}
     assert manifest['summary']['marder']['go'] == {'no_go': 0.1667, 'go': 0.3333, 'not_assessed': 0.5}
+    assert manifest['summary']['wet_fine_by_missing_markfukt'] is None   # no wet cell in this area
     with pytest.raises(FileExistsError):   # an output directory is never reused
-        tr.main(args)
+        tr.main(argv(area))
+
+
+def test_missing_markfukt_share_of_wet_cells(area):
+    write_raster(area['--markfukt'], np.array([[30, 30, 30, 30], [0, 50, 30, 30]], np.uint8), W, N, 10.0, nodata=0)
+    assert tr.main(argv(area)) == 0
+    summary = json.loads((area['--out'] / 'MANIFEST.json').read_text())['summary']
+    assert summary['ground']['wet_fine'] == pytest.approx(2 / 6, abs=1e-4)
+    assert summary['wet_fine_by_missing_markfukt'] == 0.5
+
+
+def shifted(path, dx=0.0, resolution=10.0, nodata='keep'):
+    """Rewrite a raster with its origin moved dx metres east, another pixel size or another nodata."""
+    with rasterio.open(path) as src:
+        array, transform, old = src.read(1), src.transform, src.nodata
+    write_raster(path, array, transform.c + dx, transform.f, resolution, nodata=old if nodata == 'keep' else nodata)
+
+
+@pytest.mark.parametrize('break_input, message', [
+    (lambda a: shifted(a['--stem-spacing'], dx=10.0), 'differs from the land cover'),
+    (lambda a: [shifted(a[key], resolution=20.0) for key in ('--land-cover', '--stem-spacing', '--markfukt')],
+     'expected a 10 m grid'),
+    (lambda a: shifted(a['--stem-spacing'], nodata=-9999.0), 'nodata is -9999'),
+    (lambda a: shifted(a['--markfukt'], nodata=255), 'the rules assume 0'),
+    (lambda a: gpd.read_file(a['--soil'], layer='grundlager').to_crs('EPSG:3857').to_file(
+        a['--soil'], layer='grundlager'), 'expected EPSG:3006'),
+    (lambda a: write_raster(a['--dtm'] / 'tile_2.tif', np.zeros((5, 5), np.float32), W + 100, N, 2.0,
+                            nodata=-9999.0), 'one square resolution'),
+])
+def test_inputs_the_rules_cannot_trust_stop_the_build(area, break_input, message):
+    break_input(area)
+    with pytest.raises(ValueError, match=message):
+        tr.main(argv(area))
+    assert not area['--out'].exists()
+
+
+def test_a_geotiff_that_does_not_read_back_is_refused(tmp_path, monkeypatch):
+    grid = {'crs': rasterio.crs.CRS.from_epsg(3006), 'transform': from_origin(W, N, 10, 10), 'shape': (1, 1)}
+    monkeypatch.setattr(tr.np, 'array_equal', lambda *args, **kwargs: False)
+    with pytest.raises(ValueError, match='round-trip'):
+        tr.write_tif(tmp_path / 'x.tif', np.zeros((1, 1), np.uint8), grid)

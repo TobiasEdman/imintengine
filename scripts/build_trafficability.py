@@ -62,7 +62,10 @@ def load_config(path: Path) -> dict:
             known = [v for v in speeds if v is not None]
             if len(speeds) != len(slopes) or len(known) < 2 or speeds[:len(known)] != known:
                 raise ValueError(f'{key} {ground}: one speed per slope, No-Go (null) only at the end')
-    codes = [code for kind in SOIL_KINDS for code in config['sgu_soil'][kind]]
+    soil = config['sgu_soil']
+    for kind in SOIL_KINDS:   # JSON keys are strings: code -> SGU name
+        soil[kind] = {int(code): name for code, name in soil[kind].items()}
+    codes = [code for kind in SOIL_KINDS for code in soil[kind]]
     if len(codes) != len(set(codes)):
         raise ValueError('An SGU code is mapped to two soil kinds')
     steps = CELL_M / config['slope_resolution_m']
@@ -72,7 +75,11 @@ def load_config(path: Path) -> dict:
 
 
 def soil_rank(path: Path, transform, shape: tuple[int, int], sgu: dict) -> np.ndarray:
-    """Per cell, the worse SGU soil kind of grundlager and ytlager (0 = no polygon)."""
+    """Per cell, the worse SGU soil kind of grundlager and ytlager (0 = no polygon).
+
+    Worse-of is a conservative modelling choice: thin till over clay counts as clay, although a
+    vehicle runs on the surface layer.
+    """
     import geopandas as gpd
     from rasterio.features import rasterize
 
@@ -153,7 +160,8 @@ def cell_slope(fine: np.ndarray, steps: int, percentile: float) -> np.ndarray:
 def ground_type(land_cover: np.ndarray, rank: np.ndarray, markfukt: np.ndarray, config: dict) -> np.ndarray:
     """FOI ground type per cell; land cover overrides the soil map where it is more specific."""
     classes = config['land_cover']
-    wet = ((markfukt >= config['markfukt_wet_from']) | (markfukt == 0)   # 0 = no markfukt data
+    wet = ((markfukt >= config['markfukt_wet_from'])   # 101 (water) counts as wet
+           | (markfukt == 0)   # no markfukt data: assumed wet
            | np.isin(land_cover, classes['wetland']))
     ground = np.full(land_cover.shape, NO_DATA, np.uint8)
     ground[rank == 1] = FIRM
@@ -168,7 +176,12 @@ def ground_type(land_cover: np.ndarray, rank: np.ndarray, markfukt: np.ndarray, 
 
 def assess(ground: np.ndarray, slope: np.ndarray, spacing: np.ndarray, land_cover: np.ndarray,
            vehicle: dict, forest: list[int]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Speed (km/h, NaN unless Go), Go/No-Go and the limiting factor for one vehicle."""
+    """Speed (km/h, NaN unless Go), Go/No-Go and the limiting factor for one vehicle.
+
+    A Go cell's factor is whichever takes more off the vehicle's best speed (firm, 0°): the ground
+    type or the slope; a tie, flat firm ground included, counts as slope. Where several No-Go
+    reasons apply, water is reported over forest and forest over a slope past the table.
+    """
     shape, slopes = ground.shape, vehicle['slopes_deg']
     speed = np.full(shape, np.nan, np.float32)
     go = np.full(shape, NOT_ASSESSED, np.uint8)
@@ -177,7 +190,7 @@ def assess(ground: np.ndarray, slope: np.ndarray, spacing: np.ndarray, land_cove
     for code, name in TABLE_GROUNDS:
         table = [v for v in vehicle['speed_kmh'][name] if v is not None]
         last = slopes[len(table) - 1]
-        cell = (ground == code) & np.isfinite(slope)
+        cell = ground == code   # a NaN slope is neither within nor past the table: no data
         within = cell & (slope <= last)
         speed[within] = np.interp(slope[within], slopes[:len(table)], table)
         ground_loss, slope_loss = best - table[0], table[0] - speed[within]
@@ -195,17 +208,21 @@ def assess(ground: np.ndarray, slope: np.ndarray, spacing: np.ndarray, land_cove
     return speed, go, factor
 
 
-def read_grid(path: Path, template=None):
-    """A single-band raster and its grid; with a template, the grids must match exactly."""
+def read_grid(path: Path, nodata: float, template=None):
+    """A single-band raster and its grid. Its nodata must be the one the rules assume, and with a
+    template the grids must match exactly."""
     import rasterio
 
     with rasterio.open(path) as src:
         grid = {'crs': src.crs, 'transform': src.transform, 'shape': src.shape}
-        array = src.read(1)
+        array, found = src.read(1), src.nodata
+    if found is None or not (found == nodata or (np.isnan(nodata) and np.isnan(found))):
+        raise ValueError(f'{path}: nodata is {found}, the rules assume {nodata}')
     if grid['crs'] is None or grid['crs'].to_epsg() != 3006:
         raise ValueError(f'{path}: expected EPSG:3006, got {grid["crs"]}')
-    if template is not None and grid != template:
-        raise ValueError(f'{path}: grid {grid} differs from the land cover {template}')
+    if template is not None and grid != template:   # both are EPSG:3006 by now
+        raise ValueError(f'{path}: grid {tuple(grid["transform"])[:6]} {grid["shape"]} differs from the land '
+                         f'cover {tuple(template["transform"])[:6]} {template["shape"]}')
     return array, grid
 
 
@@ -267,9 +284,9 @@ def main(argv: list[str] | None = None) -> int:
     if not tiles:
         raise ValueError(f'{args.dtm}: no DTM tiles')
 
-    land_cover, grid = read_grid(args.land_cover)
-    spacing, _ = read_grid(args.stem_spacing, grid)
-    markfukt, _ = read_grid(args.markfukt, grid)
+    land_cover, grid = read_grid(args.land_cover, OUTSIDE)
+    spacing, _ = read_grid(args.stem_spacing, np.nan, grid)
+    markfukt, _ = read_grid(args.markfukt, 0, grid)
     transform, shape = grid['transform'], grid['shape']
     if (transform.a, transform.e) != (CELL_M, -CELL_M):
         raise ValueError(f'{args.land_cover}: expected a {CELL_M:g} m grid')
@@ -295,8 +312,11 @@ def main(argv: list[str] | None = None) -> int:
                         'median_go_speed_kmh': round(float(np.median(speed[go == GO_OK])), 1)
                         if (go == GO_OK).any() else None}
     forest = np.isin(land_cover, config['land_cover']['forest']) & inside
-    summary['forest_without_stem_spacing'] = round(float(np.mean(~np.isfinite(spacing[forest]))), 4) if forest.any() else None
+    summary['forest_without_stem_spacing'] = (round(float(np.mean(~np.isfinite(spacing[forest]))), 4)
+                                              if forest.any() else None)
     summary['cells_without_slope'] = round(float(np.mean(~np.isfinite(slope[inside]))), 4)
+    wet = ground == WET
+    summary['wet_fine_by_missing_markfukt'] = round(float(np.mean(markfukt[wet] == 0)), 4) if wet.any() else None
 
     inputs = {'land_cover': args.land_cover, 'stem_spacing': args.stem_spacing, 'markfukt': args.markfukt,
               'soil': args.soil, 'config': args.config, **({'area': args.area} if args.area else {})}
@@ -307,15 +327,26 @@ def main(argv: list[str] | None = None) -> int:
         'grid': {'crs': 'EPSG:3006', 'transform': list(transform)[:6], 'shape': list(shape)},
         'inputs': {name: {'path': str(path), **public_identity(file_identity(path))} for name, path in inputs.items()},
         'dtm_tiles': {tile.name: public_identity(file_identity(tile)) for tile in tiles},
-        'parameters': {key: config[key] for key in ('slope_resolution_m', 'slope_percentile', 'markfukt_wet_from')}
+        'parameters': {key: config[key] for key in ('slope_resolution_m', 'slope_percentile', 'markfukt_wet_from',
+                                                    'width_definition')}
                       | {f'{key}_width_m': vehicle['width_m'] for key, vehicle in config['vehicles'].items()},
         'legends': {'ground': GROUND, 'go': GO, 'factor': FACTOR, 'nodata_uint8': OUTSIDE, 'nodata_float': 'NaN'},
         'summary': summary, 'files': files,
         'notes': ['Speed: FOI-R--5717--SE tables 9-10, linear in slope, heading straight up the slope.',
+                  'The HMMWV on firm ground is No-Go from 29°, the last tabulated speed; FOI tabulates No-Go '
+                  'only at 33°, so 29-33° is our conservative reading.',
                   'Peat, gyttja and peat extraction are outside FOI\'s tables and are not assessed.',
                   'Sand and gravel count as firm ground: an assumption, FOI has no table for them.',
+                  'Soil is the worse of grundlager and ytlager (thin till over clay counts as clay): a '
+                  'conservative modelling choice, although a vehicle runs on the surface layer.',
+                  'Fine-grained soil is wet where markfukt is at least the threshold (101, water, included), '
+                  'where markfukt has no data, or on wetland; wet_fine_by_missing_markfukt gives the share '
+                  'that rests on missing markfukt alone.',
+                  'Widths are FOI\'s running gear, not the body. FOI\'s method ignores trees; the forest rule '
+                  '(mean stem spacing below the width is No-Go) is ours.',
                   'Stem spacing comes from basal area and the basal-area-weighted diameter, an upper '
                   'estimate of the true spacing, so the forest rule errs towards Go.',
+                  'A Go cell\'s factor is the larger speed loss, ground type or slope; ties count as slope.',
                   'Tree override, boulders, ditches below 2.5 m, roads and winter conditions are not modelled.'],
     }
     write_json(args.out / 'MANIFEST.json', manifest)
