@@ -103,14 +103,15 @@ def test_the_dtm_mosaic_averages_onto_the_slope_grid_with_a_margin(tmp_path):
 
 
 def test_ground_type_combines_soil_moisture_and_land_cover():
-    rank = np.array([[1, 2, 2, 2, 2, 2, 2, 3, 4, 1, 1, 1, 1, 1, 0]], np.uint8)
-    markfukt = np.array([[30, 30, 49, 50, 101, 0, 30, 30, 30, 30, 30, 30, 30, 30, 30]], np.uint8)
-    land = np.array([[8, 8, 8, 8, 8, 8, 7, 8, 8, 10, 9, 23, 255, 0, 8]], np.uint8)
-    names = [tr.GROUND[g] for g in tr.ground_type(land, rank, markfukt, CONFIG)[0]]
+    soil = np.array([[1, 2, 2, 2, 2, 2, 2, 3, 4, 1, 1, 1, 1, 1, 0, 5, 6, 6]], np.uint8)
+    markfukt = np.array([[30, 30, 49, 50, 101, 0, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30]], np.uint8)
+    land = np.array([[8, 8, 8, 8, 8, 8, 7, 8, 8, 10, 9, 23, 255, 0, 8, 8, 8, 10]], np.uint8)
+    names = [tr.GROUND[g] for g in tr.ground_type(land, soil, markfukt, CONFIG)[0]]
     assert names == ['firm', 'dry_fine', 'dry_fine', 'wet_fine', 'wet_fine', 'wet_fine', 'wet_fine',
                      'organic', 'water', 'water', 'developed', 'organic', 'no_data',
                      'firm',   # land-cover background (0) takes the soil map's ground
-                     'no_data']
+                     'no_data', 'thin_organic_on_firm', 'thin_organic_on_fine',
+                     'water']   # land-cover water still wins over thin peat
 
 
 def write_soil(path):
@@ -122,10 +123,17 @@ def write_soil(path):
                      crs=crs).to_file(path, layer='ytlager', driver='GPKG')
 
 
-def test_soil_rank_takes_the_worse_of_grundlager_and_ytlager(tmp_path):
-    write_soil(tmp_path / 'soil.gpkg')
-    rank = tr.soil_rank(tmp_path / 'soil.gpkg', from_origin(W, N, 10, 10), (2, 4), CONFIG['sgu_soil'])
-    assert rank.tolist() == [[3, 3, 1, 1], [2, 2, 1, 1]]   # peat over clay counts as peat, till over clay as clay
+def test_soil_kind_separates_thin_peat_from_deep_peat(tmp_path):
+    """Columns: peat over clay, till over clay, peat over bedrock, peat over peat, nothing on top."""
+    path, crs = tmp_path / 'soil.gpkg', 'EPSG:3006'
+    gpd.GeoDataFrame({'jg2': [86, 86, 890, 5, 40]}, geometry=[box(W + 10 * k, N - 10, W + 10 * (k + 1), N)
+                                                                for k in range(5)],
+                     crs=crs).to_file(path, layer='grundlager', driver='GPKG')
+    gpd.GeoDataFrame({'jy1': [75, 100, 75, 75]}, geometry=[box(W + 10 * k, N - 10, W + 10 * (k + 1), N)
+                                                           for k in range(4)],
+                     crs=crs).to_file(path, layer='ytlager', driver='GPKG')
+    kind = tr.soil_kind(path, from_origin(W, N, 10, 10), (1, 5), CONFIG['sgu_soil'])
+    assert kind.tolist() == [[6, 2, 5, 3, 2]]   # thin on fine, worse-of clay, thin on firm, deep peat, clay
 
 
 def test_an_unmapped_sgu_code_stops_the_build(tmp_path):
@@ -133,7 +141,7 @@ def test_an_unmapped_sgu_code_stops_the_build(tmp_path):
     gpd.GeoDataFrame({'jg2': [86, 4242]}, geometry=[box(W, N - 10, W + 10, N), box(W + 10, N - 10, W + 20, N)],
                      crs='EPSG:3006').to_file(path, layer='grundlager', driver='GPKG')
     with pytest.raises(ValueError, match=r'codes \[4242\]'):
-        tr.soil_rank(path, from_origin(W, N, 10, 10), (1, 2), CONFIG['sgu_soil'])
+        tr.soil_kind(path, from_origin(W, N, 10, 10), (1, 2), CONFIG['sgu_soil'])
 
 
 def run_assess(ground, slope, vehicle, spacing=np.nan, land=8):
@@ -154,6 +162,8 @@ def test_speeds_follow_the_tables_and_name_the_larger_loss():
     assert go[0, 0] == tr.NO_GO
     _, _, factor = run_assess([D, F], [0, 10], MARDER)   # the Marder's best is its own firm 0° (40)
     assert factor[0].tolist() == [tr.F_GROUND, tr.F_SLOPE]
+    speed, go, factor = run_assess([tr.THIN_ON_FIRM, tr.THIN_ON_FINE], [0, 10], HMMWV)   # wet fine-grained
+    assert speed[0].tolist() == [44, 39] and (go == tr.GO_OK).all() and factor[0, 0] == tr.F_GROUND
 
 
 def test_forest_denser_than_the_vehicle_is_no_go_only_in_forest():
@@ -209,10 +219,11 @@ def test_end_to_end_on_a_synthetic_area(area):
             assert src.crs.to_epsg() == 3006 and src.transform == from_origin(W, N, 10, 10)
             return src.read(1)
     assert [[tr.GROUND.get(g, 'outside') for g in row] for row in read('ground.tif')] == [
-        ['organic', 'organic', 'firm', 'outside'], ['dry_fine', 'dry_fine', 'developed', 'outside']]
+        ['thin_organic_on_fine', 'thin_organic_on_fine', 'firm', 'outside'],
+        ['dry_fine', 'dry_fine', 'developed', 'outside']]
     slope = read('slope_deg.tif')
     assert np.allclose(slope[:, :3], np.degrees(np.arctan(0.1)), atol=1e-3) and np.isnan(slope[:, 3]).all()
-    assert read('go_hmmwv.tif').tolist() == [[tr.NOT_ASSESSED, tr.NOT_ASSESSED, tr.GO_OK, 255],
+    assert read('go_hmmwv.tif').tolist() == [[tr.GO_OK, tr.GO_OK, tr.GO_OK, 255],
                                              [tr.GO_OK, tr.GO_OK, tr.NOT_ASSESSED, 255]]
     assert read('go_marder.tif')[0, 2] == tr.NO_GO and read('factor_marder.tif')[0, 2] == tr.F_FOREST
     speed = read('speed_kmh_hmmwv.tif')
@@ -221,8 +232,8 @@ def test_end_to_end_on_a_synthetic_area(area):
     assert manifest['task'] == '0201' and set(manifest['dtm_tiles']) == {'tile_0.tif', 'tile_1.tif'}
     assert set(manifest['files']) == {'ground.tif', 'slope_deg.tif'} | {
         f'{kind}_{v}.tif' for kind in ('speed_kmh', 'go', 'factor') for v in ('hmmwv', 'marder')}
-    assert manifest['summary']['hmmwv']['go'] == {'go': 0.5, 'not_assessed': 0.5}
-    assert manifest['summary']['marder']['go'] == {'no_go': 0.1667, 'go': 0.3333, 'not_assessed': 0.5}
+    assert manifest['summary']['hmmwv']['go'] == {'go': 0.8333, 'not_assessed': 0.1667}
+    assert manifest['summary']['marder']['go'] == {'no_go': 0.1667, 'go': 0.6667, 'not_assessed': 0.1667}
     assert manifest['summary']['wet_fine_by_missing_markfukt'] is None   # no wet cell in this area
     with pytest.raises(FileExistsError):   # an output directory is never reused
         tr.main(argv(area))

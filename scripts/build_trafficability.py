@@ -5,13 +5,15 @@ FOI-R--5717--SE tabulates the speed 20 m into a climb for a wheeled (HMMWV) and 
 (Marder) model on three ground types, firm, dry fine-grained and wet fine-grained, at
 0-33° (its tables 9-10). FOI mapped Kvarn from slope alone. This adds the ground, per cell:
 
-- soil: SGU Jordarter, the worse of grundlager and ytlager (firm < fine < organic < water);
+- soil: SGU Jordarter, the worse of grundlager and ytlager (firm < fine < organic < water),
+  except that thin peat or gyttja (ytlager) over mineral soil counts as wet fine-grained, the
+  softest ground FOI tabulates, and keeps its own ground type;
 - moisture: fine-grained soil is wet where SLU markfukt >= ``markfukt_wet_from``, where
   markfukt has no data, or where the land cover is wetland;
 - slope: Lantmäteriet's 1 m DTM averaged to FOI's 2.5 m, Horn's slope, and the
   ``slope_percentile`` of the 16 slopes inside each 10 m cell;
-- land cover: water is No-Go; developed land and organic soil (outside FOI's tables) are
-  not assessed;
+- land cover: water is No-Go; developed land and deep organic soil (outside FOI's tables)
+  are not assessed;
 - forest: in forest classes, a mean stem spacing below the vehicle's width is No-Go.
 
 The speed is FOI's table interpolated linearly in slope, with the vehicle heading straight up
@@ -35,10 +37,15 @@ import numpy as np
 from imint.inference.lclu import public_identity, write_json
 from imint.sealed_io import file_identity
 
-GROUND = {0: 'firm', 1: 'dry_fine', 2: 'wet_fine', 3: 'organic', 4: 'water', 5: 'developed', 6: 'no_data'}
-FIRM, DRY, WET, ORGANIC, WATER, DEVELOPED, NO_DATA = range(7)
-TABLE_GROUNDS = ((FIRM, 'firm'), (DRY, 'dry_fine'), (WET, 'wet_fine'))
-SOIL_KINDS = ('firm', 'fine', 'organic', 'water')   # rank 1-4 by severity; 0 = no soil polygon
+GROUND = {0: 'firm', 1: 'dry_fine', 2: 'wet_fine', 3: 'organic', 4: 'water', 5: 'developed', 6: 'no_data',
+          7: 'thin_organic_on_firm', 8: 'thin_organic_on_fine'}
+FIRM, DRY, WET, ORGANIC, WATER, DEVELOPED, NO_DATA, THIN_ON_FIRM, THIN_ON_FINE = range(9)
+# Ground type -> FOI table. Thin peat or gyttja over mineral soil takes wet fine-grained, the
+# softest ground FOI tabulates.
+TABLE_GROUNDS = ((FIRM, 'firm'), (DRY, 'dry_fine'), (WET, 'wet_fine'),
+                 (THIN_ON_FIRM, 'wet_fine'), (THIN_ON_FINE, 'wet_fine'))
+SOIL_KINDS = ('firm', 'fine', 'organic', 'water')   # soil codes 1-4 by severity; 0 = no soil polygon
+SOIL_THIN_ON = {1: 5, 2: 6}   # an organic ytlager over firm (1) or fine (2) grundlager
 SOIL_LAYERS = (('grundlager', 'jg2'), ('ytlager', 'jy1'))
 GO = {0: 'no_go', 1: 'go', 2: 'not_assessed'}
 NO_GO, GO_OK, NOT_ASSESSED = range(3)
@@ -56,8 +63,9 @@ def load_config(path: Path) -> dict:
         slopes = vehicle['slopes_deg']
         if sorted(slopes) != slopes or len(set(slopes)) != len(slopes) or slopes[0] != 0:
             raise ValueError(f'{key}: slopes must rise strictly from 0°')
-        if set(vehicle['speed_kmh']) != {name for _, name in TABLE_GROUNDS}:
-            raise ValueError(f'{key}: speeds must cover exactly {[name for _, name in TABLE_GROUNDS]}')
+        tables = sorted({name for _, name in TABLE_GROUNDS})
+        if sorted(vehicle['speed_kmh']) != tables:
+            raise ValueError(f'{key}: speeds must cover exactly {tables}')
         for ground, speeds in vehicle['speed_kmh'].items():
             known = [v for v in speeds if v is not None]
             if len(speeds) != len(slopes) or len(known) < 2 or speeds[:len(known)] != known:
@@ -74,30 +82,35 @@ def load_config(path: Path) -> dict:
     return config
 
 
-def soil_rank(path: Path, transform, shape: tuple[int, int], sgu: dict) -> np.ndarray:
-    """Per cell, the worse SGU soil kind of grundlager and ytlager (0 = no polygon).
+def soil_kind(path: Path, transform, shape: tuple[int, int], sgu: dict) -> np.ndarray:
+    """Per cell, the SGU soil code: 1 firm, 2 fine, 3 organic, 4 water (0 = no polygon), and 5 or 6
+    for a thin organic surface layer (ytlager peat or gyttja) over firm or fine grundlager.
 
-    Worse-of is a conservative modelling choice: thin till over clay counts as clay, although a
-    vehicle runs on the surface layer.
+    Otherwise the worse of grundlager and ytlager counts: a conservative modelling choice (thin
+    till over clay counts as clay), although a vehicle runs on the surface layer.
     """
     import geopandas as gpd
     from rasterio.features import rasterize
 
-    rank_of = {code: rank for rank, kind in enumerate(SOIL_KINDS, 1) for code in sgu[kind]}
-    rank = np.zeros(shape, np.uint8)
+    code_of = {code: rank for rank, kind in enumerate(SOIL_KINDS, 1) for code in sgu[kind]}
+    burned = {}
     for layer, column in SOIL_LAYERS:
         frame = gpd.read_file(path, layer=layer)
         if frame.crs is None or frame.crs.to_epsg() != 3006:
             raise ValueError(f'{path} {layer}: expected EPSG:3006, got {frame.crs}')
         codes = frame[column].astype(int)
-        unknown = sorted(set(codes) - set(rank_of))
+        unknown = sorted(set(codes) - set(code_of))
         if unknown:
             raise ValueError(f'{layer}: SGU codes {unknown} are not mapped in the config')
-        if len(frame):
-            burned = rasterize(zip(frame.geometry, codes.map(rank_of)), out_shape=shape,
-                               transform=transform, fill=0, dtype='uint8')
-            rank = np.maximum(rank, burned)
-    return rank
+        burned[layer] = (rasterize(zip(frame.geometry, codes.map(code_of)), out_shape=shape,
+                                   transform=transform, fill=0, dtype='uint8')
+                         if len(frame) else np.zeros(shape, np.uint8))
+    base, top = burned['grundlager'], burned['ytlager']
+    kind = np.maximum(base, top)
+    organic = SOIL_KINDS.index('organic') + 1
+    for mineral, thin in SOIL_THIN_ON.items():
+        kind[(top == organic) & (base == mineral)] = thin
+    return kind
 
 
 def dtm_mosaic(tiles: list[Path], bounds, resolution: float) -> np.ndarray:
@@ -157,18 +170,20 @@ def cell_slope(fine: np.ndarray, steps: int, percentile: float) -> np.ndarray:
         return np.nanpercentile(blocks, percentile, axis=-1).astype(np.float32)
 
 
-def ground_type(land_cover: np.ndarray, rank: np.ndarray, markfukt: np.ndarray, config: dict) -> np.ndarray:
+def ground_type(land_cover: np.ndarray, soil: np.ndarray, markfukt: np.ndarray, config: dict) -> np.ndarray:
     """FOI ground type per cell; land cover overrides the soil map where it is more specific."""
     classes = config['land_cover']
     wet = ((markfukt >= config['markfukt_wet_from'])   # 101 (water) counts as wet
            | (markfukt == 0)   # no markfukt data: assumed wet
            | np.isin(land_cover, classes['wetland']))
     ground = np.full(land_cover.shape, NO_DATA, np.uint8)
-    ground[rank == 1] = FIRM
-    ground[(rank == 2) & wet] = WET
-    ground[(rank == 2) & ~wet] = DRY
-    ground[rank == 3] = ORGANIC
-    ground[rank == 4] = WATER
+    ground[soil == 1] = FIRM
+    ground[(soil == 2) & wet] = WET
+    ground[(soil == 2) & ~wet] = DRY
+    ground[soil == 3] = ORGANIC
+    ground[soil == 4] = WATER
+    ground[soil == SOIL_THIN_ON[1]] = THIN_ON_FIRM
+    ground[soil == SOIL_THIN_ON[2]] = THIN_ON_FINE
     for name, code in (('organic', ORGANIC), ('developed', DEVELOPED), ('water', WATER), ('no_data', NO_DATA)):
         ground[np.isin(land_cover, classes[name])] = code
     return ground
@@ -296,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     resolution = config['slope_resolution_m']
     fine = horn_slope(dtm_mosaic(tiles, bounds, resolution), resolution)[1:-1, 1:-1]
     slope = cell_slope(fine, round(CELL_M / resolution), config['slope_percentile'])
-    ground = ground_type(land_cover, soil_rank(args.soil, transform, shape, config['sgu_soil']), markfukt, config)
+    ground = ground_type(land_cover, soil_kind(args.soil, transform, shape, config['sgu_soil']), markfukt, config)
     ground[~inside], slope[~inside] = OUTSIDE, np.nan
 
     args.out.mkdir(parents=True)   # never reused or overwritten
@@ -335,7 +350,10 @@ def main(argv: list[str] | None = None) -> int:
         'notes': ['Speed: FOI-R--5717--SE tables 9-10, linear in slope, heading straight up the slope.',
                   'The HMMWV on firm ground is No-Go from 29°, the last tabulated speed; FOI tabulates No-Go '
                   'only at 33°, so 29-33° is our conservative reading.',
-                  'Peat, gyttja and peat extraction are outside FOI\'s tables and are not assessed.',
+                  'Deep peat and gyttja (grundlager) and peat extraction are outside FOI\'s tables and are '
+                  'not assessed: their trafficability is unknown, not passable.',
+                  'Thin peat or gyttja (ytlager) over mineral soil takes FOI\'s wet fine-grained speeds, the '
+                  'softest ground FOI tabulates, and keeps its own ground type (on firm, on fine).',
                   'Sand and gravel count as firm ground: an assumption, FOI has no table for them.',
                   'Soil is the worse of grundlager and ytlager (thin till over clay counts as clay): a '
                   'conservative modelling choice, although a vehicle runs on the surface layer.',
