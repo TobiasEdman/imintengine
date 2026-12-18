@@ -7,7 +7,8 @@ FOI-R--5717--SE tabulates the speed 20 m into a climb for a wheeled (HMMWV) and 
 
 - soil: SGU Jordarter, the worse of grundlager and ytlager (firm < fine < organic < water),
   except that thin peat or gyttja (ytlager) over mineral soil counts as wet fine-grained, the
-  softest ground FOI tabulates, and keeps its own ground type;
+  softest ground FOI tabulates, and keeps its own ground type. Where SGU maps water the soil is
+  taken from the nearest cell with a land soil: water comes from the land cover alone;
 - moisture: fine-grained soil is wet where SLU markfukt >= ``markfukt_wet_from``, where
   markfukt has no data, or where the land cover is wetland;
 - slope: Lantmäteriet's 1 m DTM averaged to FOI's 2.5 m, Horn's slope, and the
@@ -110,7 +111,26 @@ def soil_kind(path: Path, transform, shape: tuple[int, int], sgu: dict) -> np.nd
     organic = SOIL_KINDS.index('organic') + 1
     for mineral, thin in SOIL_THIN_ON.items():
         kind[(top == organic) & (base == mineral)] = thin
-    return kind
+    return fill_soil_water(kind)
+
+
+def fill_soil_water(kind: np.ndarray) -> np.ndarray:
+    """Cells SGU maps as water take the soil code of the nearest cell with a land soil.
+
+    Water comes from the land cover (10 m, per year); SGU's shorelines are 50-200 m off, so where the
+    land cover sees land, the soil beside it is the best estimate. Cells without any SGU polygon
+    (0) are left as they are.
+    """
+    from scipy.ndimage import distance_transform_edt
+
+    water = kind == SOIL_KINDS.index('water') + 1
+    land = (kind != 0) & ~water
+    if not water.any() or not land.any():
+        return kind
+    _, (rows, cols) = distance_transform_edt(~land, return_indices=True)
+    filled = kind.copy()
+    filled[water] = kind[rows[water], cols[water]]
+    return filled
 
 
 def dtm_mosaic(tiles: list[Path], bounds, resolution: float) -> np.ndarray:
@@ -180,8 +200,7 @@ def ground_type(land_cover: np.ndarray, soil: np.ndarray, markfukt: np.ndarray, 
     ground[soil == 1] = FIRM
     ground[(soil == 2) & wet] = WET
     ground[(soil == 2) & ~wet] = DRY
-    ground[soil == 3] = ORGANIC
-    ground[soil == 4] = WATER
+    ground[soil == 3] = ORGANIC   # SGU water (4) is gap-filled upstream; only the land cover makes water
     ground[soil == SOIL_THIN_ON[1]] = THIN_ON_FIRM
     ground[soil == SOIL_THIN_ON[2]] = THIN_ON_FINE
     for name, code in (('organic', ORGANIC), ('developed', DEVELOPED), ('water', WATER), ('no_data', NO_DATA)):
@@ -354,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
                   'not assessed: their trafficability is unknown, not passable.',
                   'Thin peat or gyttja (ytlager) over mineral soil takes FOI\'s wet fine-grained speeds, the '
                   'softest ground FOI tabulates, and keeps its own ground type (on firm, on fine).',
+                  'Water comes from the land cover alone. Where SGU maps water and the land cover sees land, '
+                  'the soil is the nearest SGU land soil (SGU shorelines are 50-200 m off).',
                   'Sand and gravel count as firm ground: an assumption, FOI has no table for them.',
                   'Soil is the worse of grundlager and ytlager (thin till over clay counts as clay): a '
                   'conservative modelling choice, although a vehicle runs on the surface layer.',

@@ -29,7 +29,7 @@
     }
   },
   "sgu_soil": {
-    "note": "SGU Jordarter 1:25 000-1:100 000 codes (jg2 in grundlager, jy1 in ytlager) with SGU's names. FOI's tables have firm ground and fine-grained soil only: bedrock, till and the coarse sediments count as firm (an assumption for sand and gravel; fine sand (28) and sandy-silty till (97) are the borderline calls), clay and silt as fine-grained (gyttja clay (16) too, as a clay of low organic content), peat and gyttja as organic. Deep organic soil (grundlager) is outside FOI's tables and not assessed; a thin organic ytlager over mineral grundlager takes FOI's wet fine-grained speeds. An unlisted code stops the build.",
+    "note": "SGU Jordarter 1:25 000-1:100 000 codes (jg2 in grundlager, jy1 in ytlager) with SGU's names. FOI's tables have firm ground and fine-grained soil only: bedrock, till and the coarse sediments count as firm (an assumption for sand and gravel; fine sand (28) and sandy-silty till (97) are the borderline calls), clay and silt as fine-grained (gyttja clay (16) too, as a clay of low organic content), peat and gyttja as organic. Deep organic soil (grundlager) is outside FOI's tables and not assessed; a thin organic ytlager over mineral grundlager takes FOI's wet fine-grained speeds. SGU water (91) is not used as water: those cells take the nearest SGU land soil, and water comes from the land cover. An unlisted code stops the build.",
     "firm": {"888": "Berg", "890": "Urberg", "95": "Sandig morän", "97": "Sandig-siltig morän", "100": "Morän",
              "50": "Isälvssediment", "55": "Isälvssediment, sand", "57": "Isälvssediment, grus",
              "33": "Svallsediment, grus", "31": "Postglacial sand", "28": "Postglacial finsand",

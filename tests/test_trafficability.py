@@ -108,7 +108,9 @@ def test_ground_type_combines_soil_moisture_and_land_cover():
     land = np.array([[8, 8, 8, 8, 8, 8, 7, 8, 8, 10, 9, 23, 255, 0, 8, 8, 8, 10]], np.uint8)
     names = [tr.GROUND[g] for g in tr.ground_type(land, soil, markfukt, CONFIG)[0]]
     assert names == ['firm', 'dry_fine', 'dry_fine', 'wet_fine', 'wet_fine', 'wet_fine', 'wet_fine',
-                     'organic', 'water', 'water', 'developed', 'organic', 'no_data',
+                     'organic',
+                     'no_data',   # soil code 4 (SGU water) is gap-filled upstream; only land cover makes water
+                     'water', 'developed', 'organic', 'no_data',
                      'firm',   # land-cover background (0) takes the soil map's ground
                      'no_data', 'thin_organic_on_firm', 'thin_organic_on_fine',
                      'water']   # land-cover water still wins over thin peat
@@ -124,16 +126,25 @@ def write_soil(path):
 
 
 def test_soil_kind_separates_thin_peat_from_deep_peat(tmp_path):
-    """Columns: peat over clay, till over clay, peat over bedrock, peat over peat, nothing on top."""
+    """Columns: peat over clay, till over clay, peat over bedrock, peat over peat, clay, SGU water."""
     path, crs = tmp_path / 'soil.gpkg', 'EPSG:3006'
-    gpd.GeoDataFrame({'jg2': [86, 86, 890, 5, 40]}, geometry=[box(W + 10 * k, N - 10, W + 10 * (k + 1), N)
-                                                                for k in range(5)],
+    gpd.GeoDataFrame({'jg2': [86, 86, 890, 5, 40, 91]}, geometry=[box(W + 10 * k, N - 10, W + 10 * (k + 1), N)
+                                                                    for k in range(6)],
                      crs=crs).to_file(path, layer='grundlager', driver='GPKG')
     gpd.GeoDataFrame({'jy1': [75, 100, 75, 75]}, geometry=[box(W + 10 * k, N - 10, W + 10 * (k + 1), N)
                                                            for k in range(4)],
                      crs=crs).to_file(path, layer='ytlager', driver='GPKG')
-    kind = tr.soil_kind(path, from_origin(W, N, 10, 10), (1, 5), CONFIG['sgu_soil'])
-    assert kind.tolist() == [[6, 2, 5, 3, 2]]   # thin on fine, worse-of clay, thin on firm, deep peat, clay
+    kind = tr.soil_kind(path, from_origin(W, N, 10, 10), (1, 6), CONFIG['sgu_soil'])
+    assert kind.tolist() == [[6, 2, 5, 3, 2, 2]]   # ..., deep peat, clay, SGU water filled from the clay beside it
+
+
+def test_sgu_water_takes_the_nearest_land_soil():
+    kind = np.array([[1, 4, 4, 2, 0],
+                     [4, 4, 4, 4, 4]], np.uint8)
+    filled = tr.fill_soil_water(kind)
+    assert filled.tolist() == [[1, 1, 2, 2, 0],    # nearest land soil; no SGU polygon (0) stays 0
+                               [1, 1, 2, 2, 2]]
+    assert tr.fill_soil_water(np.full((2, 2), 4, np.uint8)).tolist() == [[4, 4], [4, 4]]   # no land to copy
 
 
 def test_an_unmapped_sgu_code_stops_the_build(tmp_path):
