@@ -1,0 +1,13 @@
+{
+  "id": "0202",
+  "subject": "Trafficability: NATO/Czech corridor rule for forest, with SLOW GO",
+  "description": "Tobias's go 2026-12-18 after the clear-cut research (evidence/ImintEngine/ice-h100-20261201/kvarn-trafficability/research/SYNTHESIS.md). Replace the forest rule in scripts/build_trafficability.py (mean stem spacing below the vehicle width = No-Go) with the corridor rule of Rada et al. 2020 (IJGI 9(11):684): T = stem spacing - mean diameter - vehicle width; No-Go if T < 0, SLOW GO if 0 <= T <= 1 m, GO above. SLOW GO lowers the speed by a configured share (22 % from one UAZ-469 test, an assumption). Adds --diameter (SKS mean diameter). Clear-cuts keep their speed; they are only marked on the local page. Not in scope: a clear-cut speed rule, species-specific criteria (no source), any data or output.",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/forest-corridor-rule",
+  "created_at": "2026-12-18T15:25:44Z",
+  "updated_at": "2026-12-18T15:26:13Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-18T15:26:13Z"
+}

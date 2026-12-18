@@ -36,6 +36,9 @@ def test_the_config_holds_foi_tables_9_and_10():
     (lambda c: c['vehicles']['marder']['speed_kmh'].pop('wet_fine'), 'cover exactly'),
     (lambda c: c['sgu_soil']['fine'].__setitem__('890', 'Urberg'), 'two soil kinds'),
     (lambda c: c.__setitem__('slope_resolution_m', 3), 'divide the 10 m cell'),
+    (lambda c: c['forest_rule'].__setitem__('slow_go_speed_loss', 1.0), 'slow_go_speed_loss in'),
+    (lambda c: c['forest_rule'].__setitem__('slow_go_speed_loss', -0.1), 'slow_go_speed_loss in'),
+    (lambda c: c['forest_rule'].__setitem__('slow_go_margin_m', 0), 'slow_go_margin_m must be'),
 ])
 def test_a_malformed_config_is_refused(tmp_path, change, message):
     config = json.loads(CONFIG_PATH.read_text())
@@ -155,10 +158,11 @@ def test_an_unmapped_sgu_code_stops_the_build(tmp_path):
         tr.soil_kind(path, from_origin(W, N, 10, 10), (1, 2), CONFIG['sgu_soil'])
 
 
-def run_assess(ground, slope, vehicle, spacing=np.nan, land=8):
+def run_assess(ground, slope, vehicle, spacing=np.nan, land=8, diameter_cm=0.0):
     shape = (1, len(ground))
     return tr.assess(np.array([ground], np.uint8), np.array([slope], np.float32),
-                     np.full(shape, spacing, np.float32), np.full(shape, land, np.uint8), vehicle, FOREST)
+                     np.full(shape, spacing, np.float32), np.full(shape, diameter_cm, np.float32),
+                     np.full(shape, land, np.uint8), vehicle, FOREST, CONFIG['forest_rule'])
 
 
 def test_speeds_follow_the_tables_and_name_the_larger_loss():
@@ -182,8 +186,11 @@ def test_forest_denser_than_the_vehicle_is_no_go_only_in_forest():
                                     (np.nan, 1, (tr.GO_OK, tr.GO_OK)), (1.0, 8, (tr.GO_OK, tr.GO_OK))]:
         got = tuple(int(run_assess([tr.FIRM], [3], v, spacing, land)[1][0, 0]) for v in (HMMWV, MARDER))
         assert got == expected, (spacing, land)
-    for vehicle in (HMMWV, MARDER):   # a spacing equal to the width still lets the vehicle through
-        assert run_assess([tr.FIRM], [3], vehicle, vehicle['width_m'], 1)[1][0, 0] == tr.GO_OK
+    for vehicle in (HMMWV, MARDER):   # a spacing equal to the width lets the vehicle through, slowly
+        _, go, factor = run_assess([tr.FIRM], [3], vehicle, vehicle['width_m'], 1)
+        assert (go[0, 0], factor[0, 0]) == (tr.GO_OK, tr.F_FOREST_SLOW)
+    _, go, _ = run_assess([tr.FIRM], [3], HMMWV, 3.0, 1, diameter_cm=np.nan)   # no diameter: no forest rule
+    assert go[0, 0] == tr.GO_OK
     speed, _, factor = run_assess([tr.FIRM], [3], MARDER, 2.0, 1)
     assert np.isnan(speed[0, 0]) and factor[0, 0] == tr.F_FOREST
     _, go, factor = run_assess([tr.FIRM], [31], HMMWV, 1.0, 1)   # dense forest and too steep: forest named
@@ -200,19 +207,43 @@ def test_water_organic_developed_and_missing_data():
     assert (go[0, 0], factor[0, 0]) == (tr.NOT_ASSESSED, tr.F_NO_DATA)
 
 
+def test_the_corridor_rule_subtracts_the_stem_and_slows_a_narrow_corridor():
+    """T = spacing - diameter - width (Rada et al. 2020): No-Go below 0, SLOW GO up to the margin."""
+    full = run_assess([tr.FIRM], [3], HMMWV, 9.0, 1)[0][0, 0]
+    loss = CONFIG['forest_rule']['slow_go_speed_loss']
+    for spacing, diameter, expected in [(4.0, 30, (tr.GO_OK, tr.F_SLOPE)),          # T = 1.66
+                                        (3.0, 30, (tr.GO_OK, tr.F_FOREST_SLOW)),    # T = 0.66
+                                        (2.2, 30, (tr.NO_GO, tr.F_FOREST))]:        # T = -0.14
+        speed, go, factor = run_assess([tr.FIRM], [3], HMMWV, spacing, 1, diameter)
+        assert (go[0, 0], factor[0, 0]) == expected, (spacing, diameter)
+        if factor[0, 0] == tr.F_FOREST_SLOW:
+            assert speed[0, 0] == pytest.approx(full * (1 - loss))
+        elif go[0, 0] == tr.GO_OK:
+            assert speed[0, 0] == pytest.approx(full)
+    square = {**HMMWV, 'width_m': 2.0}   # exact floats for the edges of the band
+    for spacing, expected in [(3.0, tr.F_FOREST_SLOW), (2.0, tr.F_FOREST_SLOW), (3.5, tr.F_SLOPE)]:
+        assert run_assess([tr.FIRM], [3], square, spacing, 1)[2][0, 0] == expected, spacing
+    assert run_assess([tr.FIRM], [3], HMMWV, 3.0, 8)[2][0, 0] == tr.F_SLOPE   # open land: no SLOW GO
+    _, go, factor = run_assess([tr.FIRM], [31], HMMWV, 3.0, 1)   # too steep stays No-Go, not SLOW GO
+    assert (go[0, 0], factor[0, 0]) == (tr.NO_GO, tr.F_SLOPE_PAST)
+
+
 @pytest.fixture
 def area(tmp_path):
     """Synthetic inputs on a 4 x 2 cell grid; the area polygon leaves the easternmost column out."""
     land = np.array([[8, 8, 1, 8], [8, 8, 9, 10]], np.uint8)   # forest on the bedrock at [0, 2]
     spacing = np.full((2, 4), np.nan, np.float32)
-    spacing[0, 2] = 2.5   # wider than the HMMWV, narrower than the Marder
+    spacing[0, 2] = 3.3   # with a 40 cm stem: SLOW GO for the HMMWV (T = 0.86), No-Go for the Marder (T = -0.26);
+    diameter = np.where(np.isfinite(spacing), 40.0, np.nan).astype(np.float32)   # without it: GO and SLOW GO
     write_raster(tmp_path / 'land.tif', land, W, N, 10.0, nodata=255)
     write_raster(tmp_path / 'spacing.tif', spacing, W, N, 10.0, nodata=np.nan)
+    write_raster(tmp_path / 'diameter.tif', diameter, W, N, 10.0, nodata=np.nan)
     write_raster(tmp_path / 'markfukt.tif', np.full((2, 4), 30, np.uint8), W, N, 10.0, nodata=0)
     write_soil(tmp_path / 'soil.gpkg')
     write_dtm(tmp_path / 'dtm', W - 10, N + 10, 40)
     gpd.GeoDataFrame(geometry=[box(W, N - 20, W + 30, N)], crs='EPSG:3006').to_file(tmp_path / 'area.gpkg')
     return {'--land-cover': tmp_path / 'land.tif', '--stem-spacing': tmp_path / 'spacing.tif',
+            '--diameter': tmp_path / 'diameter.tif',
             '--markfukt': tmp_path / 'markfukt.tif', '--soil': tmp_path / 'soil.gpkg', '--dtm': tmp_path / 'dtm',
             '--area': tmp_path / 'area.gpkg', '--out': tmp_path / 'out'}
 
@@ -238,7 +269,10 @@ def test_end_to_end_on_a_synthetic_area(area):
                                              [tr.GO_OK, tr.GO_OK, tr.NOT_ASSESSED, 255]]
     assert read('go_marder.tif')[0, 2] == tr.NO_GO and read('factor_marder.tif')[0, 2] == tr.F_FOREST
     speed = read('speed_kmh_hmmwv.tif')
-    assert speed[0, 2] == pytest.approx(np.interp(np.degrees(np.arctan(0.1)), [0, 5, 10], [60, 56, 53]), abs=0.01)
+    loss = CONFIG['forest_rule']['slow_go_speed_loss']
+    assert speed[0, 2] == pytest.approx(np.interp(np.degrees(np.arctan(0.1)), [0, 5, 10], [60, 56, 53]) * (1 - loss),
+                                        abs=0.01)
+    assert read('factor_hmmwv.tif')[0, 2] == tr.F_FOREST_SLOW
     manifest = json.loads((out / 'MANIFEST.json').read_text())
     assert manifest['task'] == '0201' and set(manifest['dtm_tiles']) == {'tile_0.tif', 'tile_1.tif'}
     assert set(manifest['files']) == {'ground.tif', 'slope_deg.tif'} | {
@@ -246,8 +280,18 @@ def test_end_to_end_on_a_synthetic_area(area):
     assert manifest['summary']['hmmwv']['go'] == {'go': 0.8333, 'not_assessed': 0.1667}
     assert manifest['summary']['marder']['go'] == {'no_go': 0.1667, 'go': 0.6667, 'not_assessed': 0.1667}
     assert manifest['summary']['wet_fine_by_missing_markfukt'] is None   # no wet cell in this area
+    assert 'diameter' in manifest['inputs'] and manifest['summary']['forest_without_stem_data'] == 0
+    assert {key: manifest['parameters'][f'forest_{key}'] for key in ('slow_go_margin_m', 'slow_go_speed_loss')} == {
+        key: CONFIG['forest_rule'][key] for key in ('slow_go_margin_m', 'slow_go_speed_loss')}
     with pytest.raises(FileExistsError):   # an output directory is never reused
         tr.main(argv(area))
+
+
+def test_forest_without_a_diameter_is_counted(area):
+    write_raster(area['--diameter'], np.full((2, 4), np.nan, np.float32), W, N, 10.0, nodata=np.nan)
+    assert tr.main(argv(area)) == 0
+    summary = json.loads((area['--out'] / 'MANIFEST.json').read_text())['summary']
+    assert summary['forest_without_stem_data'] == 1.0   # the one forest cell has spacing but no diameter
 
 
 def test_missing_markfukt_share_of_wet_cells(area):
@@ -267,7 +311,10 @@ def shifted(path, dx=0.0, resolution=10.0, nodata='keep'):
 
 @pytest.mark.parametrize('break_input, message', [
     (lambda a: shifted(a['--stem-spacing'], dx=10.0), 'differs from the land cover'),
-    (lambda a: [shifted(a[key], resolution=20.0) for key in ('--land-cover', '--stem-spacing', '--markfukt')],
+    (lambda a: shifted(a['--diameter'], dx=10.0), 'differs from the land cover'),
+    (lambda a: shifted(a['--diameter'], nodata=-9999.0), 'nodata is -9999'),
+    (lambda a: [shifted(a[key], resolution=20.0)
+                for key in ('--land-cover', '--stem-spacing', '--diameter', '--markfukt')],
      'expected a 10 m grid'),
     (lambda a: shifted(a['--stem-spacing'], nodata=-9999.0), 'nodata is -9999'),
     (lambda a: shifted(a['--markfukt'], nodata=255), 'the rules assume 0'),
