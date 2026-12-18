@@ -4,6 +4,12 @@
   "slope_percentile": 90,
   "markfukt_wet_from": 50,
   "width_definition": "outer running-gear width: track width (centre to centre) plus one tyre or track width, both from FOI; the body may be wider",
+  "forest_rule": {
+    "source": "Rada et al. 2020, ISPRS Int. J. Geo-Inf. 9(11):684 (NATO/Czech practice): corridor T = mean stem spacing - mean stem diameter - vehicle width; No-Go if T < 0, SLOW GO if 0 <= T <= 1 m, GO above",
+    "slow_go_margin_m": 1.0,
+    "slow_go_speed_loss": 0.22,
+    "speed_loss_source": "an assumption: the only figure found is a 22 % speed loss for a UAZ-469 through a passable stand (Wicander 2018, FHS thesis, grade C)"
+  },
   "vehicles": {
     "hmmwv": {
       "name": "HMMWV-based wheeled model",

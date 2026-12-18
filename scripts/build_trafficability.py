@@ -15,7 +15,9 @@ FOI-R--5717--SE tabulates the speed 20 m into a climb for a wheeled (HMMWV) and 
   ``slope_percentile`` of the 16 slopes inside each 10 m cell;
 - land cover: water is No-Go; developed land and deep organic soil (outside FOI's tables)
   are not assessed;
-- forest: in forest classes, a mean stem spacing below the vehicle's width is No-Go.
+- forest: in forest classes, the corridor rule of Rada et al. 2020: T = mean stem spacing -
+  mean stem diameter - vehicle width; No-Go if T < 0, SLOW GO (a configured speed loss) if
+  0 <= T <= the configured margin.
 
 The speed is FOI's table interpolated linearly in slope, with the vehicle heading straight up
 the slope (FOI's conservative map). A slope past the table's last speed is No-Go. Writes, on
@@ -51,8 +53,8 @@ SOIL_LAYERS = (('grundlager', 'jg2'), ('ytlager', 'jy1'))
 GO = {0: 'no_go', 1: 'go', 2: 'not_assessed'}
 NO_GO, GO_OK, NOT_ASSESSED = range(3)
 FACTOR = {1: 'water', 2: 'forest density', 3: 'slope past the table', 4: 'slope', 5: 'ground type',
-          6: 'organic soil (outside the tables)', 7: 'developed land', 8: 'no data'}
-F_WATER, F_FOREST, F_SLOPE_PAST, F_SLOPE, F_GROUND, F_ORGANIC, F_DEVELOPED, F_NO_DATA = range(1, 9)
+          6: 'organic soil (outside the tables)', 7: 'developed land', 8: 'no data', 9: 'forest (slow go)'}
+F_WATER, F_FOREST, F_SLOPE_PAST, F_SLOPE, F_GROUND, F_ORGANIC, F_DEVELOPED, F_NO_DATA, F_FOREST_SLOW = range(1, 10)
 OUTSIDE = 255
 CELL_M = 10.0
 
@@ -77,6 +79,9 @@ def load_config(path: Path) -> dict:
     codes = [code for kind in SOIL_KINDS for code in soil[kind]]
     if len(codes) != len(set(codes)):
         raise ValueError('An SGU code is mapped to two soil kinds')
+    rule = config['forest_rule']
+    if not (rule['slow_go_margin_m'] > 0 and 0 <= rule['slow_go_speed_loss'] < 1):
+        raise ValueError('forest_rule: slow_go_margin_m must be > 0 and slow_go_speed_loss in [0, 1)')
     steps = CELL_M / config['slope_resolution_m']
     if steps != round(steps):
         raise ValueError('slope_resolution_m must divide the 10 m cell')
@@ -208,13 +213,17 @@ def ground_type(land_cover: np.ndarray, soil: np.ndarray, markfukt: np.ndarray, 
     return ground
 
 
-def assess(ground: np.ndarray, slope: np.ndarray, spacing: np.ndarray, land_cover: np.ndarray,
-           vehicle: dict, forest: list[int]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def assess(ground: np.ndarray, slope: np.ndarray, spacing: np.ndarray, diameter_cm: np.ndarray,
+           land_cover: np.ndarray, vehicle: dict, forest: list[int],
+           rule: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Speed (km/h, NaN unless Go), Go/No-Go and the limiting factor for one vehicle.
 
     A Go cell's factor is whichever takes more off the vehicle's best speed (firm, 0°): the ground
-    type or the slope; a tie, flat firm ground included, counts as slope. Where several No-Go
-    reasons apply, water is reported over forest and forest over a slope past the table.
+    type or the slope; a tie, flat firm ground included, counts as slope. In forest the corridor
+    T = spacing - diameter - width decides: T < 0 is No-Go, 0 <= T <= the margin is SLOW GO, whose
+    speed loss and factor replace the ground/slope factor. A cell without spacing or diameter gets
+    no forest rule. Where several No-Go reasons apply, water is reported over forest and forest
+    over a slope past the table.
     """
     shape, slopes = ground.shape, vehicle['slopes_deg']
     speed = np.full(shape, np.nan, np.float32)
@@ -232,8 +241,12 @@ def assess(ground: np.ndarray, slope: np.ndarray, spacing: np.ndarray, land_cove
         go[within] = GO_OK
         past = cell & (slope > last)
         go[past], factor[past] = NO_GO, F_SLOPE_PAST
-    dense = (np.isin(ground, [code for code, _ in TABLE_GROUNDS]) & np.isin(land_cover, forest)
-             & (spacing < vehicle['width_m']))   # NaN spacing compares False: no forest rule
+    in_forest = np.isin(ground, [code for code, _ in TABLE_GROUNDS]) & np.isin(land_cover, forest)
+    corridor = spacing - diameter_cm / 100 - vehicle['width_m']   # NaN compares False: no forest rule
+    slow = in_forest & (corridor >= 0) & (corridor <= rule['slow_go_margin_m']) & (go == GO_OK)
+    speed[slow] *= 1 - rule['slow_go_speed_loss']
+    factor[slow] = F_FOREST_SLOW
+    dense = in_forest & (corridor < 0)
     for mask, status, reason in ((dense, NO_GO, F_FOREST), (ground == WATER, NO_GO, F_WATER),
                                  (ground == ORGANIC, NOT_ASSESSED, F_ORGANIC),
                                  (ground == DEVELOPED, NOT_ASSESSED, F_DEVELOPED)):
@@ -305,6 +318,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--land-cover', type=Path, required=True, help='uint8 class raster; sets the grid')
     parser.add_argument('--stem-spacing', type=Path, required=True, help='mean stem spacing, m (NaN = none)')
+    parser.add_argument('--diameter', type=Path, required=True, help='mean stem diameter, cm (NaN = none)')
     parser.add_argument('--markfukt', type=Path, required=True, help='SLU markfukt, 1-100, 101 water, 0 nodata')
     parser.add_argument('--soil', type=Path, required=True, help='SGU Jordarter GeoPackage (grundlager, ytlager)')
     parser.add_argument('--dtm', type=Path, required=True, help='directory of 1 m DTM GeoTIFF tiles')
@@ -320,6 +334,7 @@ def main(argv: list[str] | None = None) -> int:
 
     land_cover, grid = read_grid(args.land_cover, OUTSIDE)
     spacing, _ = read_grid(args.stem_spacing, np.nan, grid)
+    diameter, _ = read_grid(args.diameter, np.nan, grid)
     markfukt, _ = read_grid(args.markfukt, 0, grid)
     transform, shape = grid['transform'], grid['shape']
     if (transform.a, transform.e) != (CELL_M, -CELL_M):
@@ -338,7 +353,8 @@ def main(argv: list[str] | None = None) -> int:
              'slope_deg.tif': write_tif(args.out / 'slope_deg.tif', slope, grid)}
     summary = {'ground': shares(ground, inside, GROUND)}
     for key, vehicle in config['vehicles'].items():
-        speed, go, factor = assess(ground, slope, spacing, land_cover, vehicle, config['land_cover']['forest'])
+        speed, go, factor = assess(ground, slope, spacing, diameter, land_cover, vehicle,
+                                   config['land_cover']['forest'], config['forest_rule'])
         go[~inside], factor[~inside] = OUTSIDE, OUTSIDE
         for name, array in ((f'speed_kmh_{key}', speed), (f'go_{key}', go), (f'factor_{key}', factor)):
             files[f'{name}.tif'] = write_tif(args.out / f'{name}.tif', array, grid)
@@ -346,13 +362,14 @@ def main(argv: list[str] | None = None) -> int:
                         'median_go_speed_kmh': round(float(np.median(speed[go == GO_OK])), 1)
                         if (go == GO_OK).any() else None}
     forest = np.isin(land_cover, config['land_cover']['forest']) & inside
-    summary['forest_without_stem_spacing'] = (round(float(np.mean(~np.isfinite(spacing[forest]))), 4)
-                                              if forest.any() else None)
+    stems = np.isfinite(spacing) & np.isfinite(diameter)
+    summary['forest_without_stem_data'] = round(float(np.mean(~stems[forest])), 4) if forest.any() else None
     summary['cells_without_slope'] = round(float(np.mean(~np.isfinite(slope[inside]))), 4)
     wet = ground == WET
     summary['wet_fine_by_missing_markfukt'] = round(float(np.mean(markfukt[wet] == 0)), 4) if wet.any() else None
 
-    inputs = {'land_cover': args.land_cover, 'stem_spacing': args.stem_spacing, 'markfukt': args.markfukt,
+    inputs = {'land_cover': args.land_cover, 'stem_spacing': args.stem_spacing, 'diameter': args.diameter,
+              'markfukt': args.markfukt,
               'soil': args.soil, 'config': args.config, **({'area': args.area} if args.area else {})}
     manifest = {
         'task': '0201', 'source': config['source'], 'git_sha': git_sha(),
@@ -363,7 +380,9 @@ def main(argv: list[str] | None = None) -> int:
         'dtm_tiles': {tile.name: public_identity(file_identity(tile)) for tile in tiles},
         'parameters': {key: config[key] for key in ('slope_resolution_m', 'slope_percentile', 'markfukt_wet_from',
                                                     'width_definition')}
-                      | {f'{key}_width_m': vehicle['width_m'] for key, vehicle in config['vehicles'].items()},
+                      | {f'{key}_width_m': vehicle['width_m'] for key, vehicle in config['vehicles'].items()}
+                      | {f'forest_{key}': config['forest_rule'][key]
+                         for key in ('slow_go_margin_m', 'slow_go_speed_loss')},
         'legends': {'ground': GROUND, 'go': GO, 'factor': FACTOR, 'nodata_uint8': OUTSIDE, 'nodata_float': 'NaN'},
         'summary': summary, 'files': files,
         'notes': ['Speed: FOI-R--5717--SE tables 9-10, linear in slope, heading straight up the slope.',
@@ -381,8 +400,9 @@ def main(argv: list[str] | None = None) -> int:
                   'Fine-grained soil is wet where markfukt is at least the threshold (101, water, included), '
                   'where markfukt has no data, or on wetland; wet_fine_by_missing_markfukt gives the share '
                   'that rests on missing markfukt alone.',
-                  'Widths are FOI\'s running gear, not the body. FOI\'s method ignores trees; the forest rule '
-                  '(mean stem spacing below the width is No-Go) is ours.',
+                  'Widths are FOI\'s running gear, not the body. FOI\'s method ignores trees. The forest rule is '
+                  'the corridor rule of Rada et al. 2020 (No-Go if spacing - diameter - width < 0, SLOW GO up to '
+                  'the margin); the SLOW GO speed loss is an assumption from one UAZ-469 test.',
                   'Stem spacing comes from basal area and the basal-area-weighted diameter, an upper '
                   'estimate of the true spacing, so the forest rule errs towards Go.',
                   'A Go cell\'s factor is the larger speed loss, ground type or slope; ties count as slope.',
