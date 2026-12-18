@@ -1,0 +1,52 @@
+{
+  "source": "FOI-R--5717--SE (December 2025), Metod för analys av fordonskoncept ur ett rörlighetsperspektiv: tables 9 and 10 (speed 20 m into a climb, km/h), figures 5 and 7 and Appendix E (vehicle dimensions)",
+  "slope_resolution_m": 2.5,
+  "slope_percentile": 90,
+  "markfukt_wet_from": 50,
+  "width_definition": "outer running-gear width: track width (centre to centre) plus one tyre or track width, both from FOI; the body may be wider",
+  "vehicles": {
+    "hmmwv": {
+      "name": "HMMWV-based wheeled model",
+      "width_m": 2.04,
+      "width_source": "FOI-R--5717--SE figure 5 (spårvidd 1.72 m) plus the TMeasy tyre width 0.3175 m (Appendix E)",
+      "slopes_deg": [0, 5, 10, 15, 20, 25, 29, 33],
+      "speed_kmh": {
+        "firm": [60, 56, 53, 49, 45, 39, 29, null],
+        "dry_fine": [54, 50, 45, 39, 33, 32, 28, 24],
+        "wet_fine": [44, 43, 39, 35, 29, 23, 17, 16]
+      }
+    },
+    "marder": {
+      "name": "Marder-based tracked model",
+      "width_m": 3.16,
+      "width_source": "FOI-R--5717--SE figure 7: track gauge 2.72 m plus track width 0.44 m",
+      "slopes_deg": [0, 5, 10, 15, 20, 25, 30, 33],
+      "speed_kmh": {
+        "firm": [40, 36, 31, 25, 20, 13, 7, 4],
+        "dry_fine": [38, 34, 29, 24, 19, 16, 12, 10],
+        "wet_fine": [36, 32, 27, 23, 18, 14, 11, 10]
+      }
+    }
+  },
+  "sgu_soil": {
+    "note": "SGU Jordarter 1:25 000-1:100 000 codes (jg2 in grundlager, jy1 in ytlager) with SGU's names. FOI's tables have firm ground and fine-grained soil only: bedrock, till and the coarse sediments count as firm (an assumption for sand and gravel; fine sand (28) and sandy-silty till (97) are the borderline calls), clay and silt as fine-grained (gyttja clay (16) too, as a clay of low organic content), peat and gyttja as organic. Deep organic soil (grundlager) is outside FOI's tables and not assessed; a thin organic ytlager over mineral grundlager takes FOI's wet fine-grained speeds. SGU water (91) is not used as water: those cells take the nearest SGU land soil, and water comes from the land cover. An unlisted code stops the build.",
+    "firm": {"888": "Berg", "890": "Urberg", "95": "Sandig morän", "97": "Sandig-siltig morän", "100": "Morän",
+             "50": "Isälvssediment", "55": "Isälvssediment, sand", "57": "Isälvssediment, grus",
+             "33": "Svallsediment, grus", "31": "Postglacial sand", "28": "Postglacial finsand",
+             "10": "Svämsediment, sand", "8809": "Älvsediment, sand"},
+    "fine": {"86": "Lera--silt", "40": "Glacial lera", "39": "Silt", "48": "Glacial silt", "17": "Postglacial lera",
+             "19": "Postglacial finlera", "22": "Postglacial grovlera", "24": "Postglacial silt",
+             "9": "Svämsediment, ler--silt", "8806": "Älvsediment, ler--silt", "16": "Gyttjelera (eller lergyttja)"},
+    "organic": {"1": "Mossetorv", "5": "Kärrtorv", "6": "Gyttja", "75": "Torv"},
+    "water": {"91": "Vatten"}
+  },
+  "land_cover": {
+    "note": "Classes of the TESSERA R4 land-cover map (legend.json of the render run). Unlisted classes, background (0) among them, take their ground type from the soil map alone; 255 is the raster's nodata.",
+    "water": [10],
+    "developed": [9],
+    "organic": [23],
+    "wetland": [5, 7],
+    "forest": [1, 2, 3, 4, 5],
+    "no_data": [255]
+  }
+}
