@@ -4,16 +4,17 @@
 Two steps, so every year and vehicle uses the same points:
 
   points  N points spread evenly along a ring --inset metres inside the area's perimeter, starting
-          at its northernmost vertex and going clockwise, each snapped to the nearest cell that is
-          Go for every vehicle in a reference run (at most --max-snap metres away).
+          at its northernmost vertex and going clockwise, each snapped to the nearest cell inside
+          the area that is Go for every vehicle in a reference run (at most --max-snap metres away).
+          The points file records the reference run, the area and each point's snap distance.
   routes  For one run, the least-time route between every pair of points, per vehicle: 8-connected
           cells (scikit-image MCP_Geometric), each costing the time to cross it at the run's speed.
           A cell that is not Go (No-Go, water, deep peat, developed land, no data) cannot be
           entered, so a pair can be unreachable. The cost is symmetric: A to B equals B to A.
 
-Writes routes_<vehicle>.geojson (LineStrings in EPSG:3006 with minutes and length), times_<vehicle>.json
-(the minute matrix, null where unreachable), the points and MANIFEST.json. The output directory must
-not exist.
+routes writes routes_<vehicle>.geojson (LineStrings in EPSG:3006 with minutes and length),
+times_<vehicle>.json (the minute matrix: 0 on the diagonal, null where unreachable) and MANIFEST.json,
+whose summary names the points that reach no other point. Neither step overwrites an output.
 """
 from __future__ import annotations
 
@@ -48,9 +49,18 @@ def perimeter_points(area, n: int, inset: float) -> list[tuple[float, float]]:
     return [(p.x, p.y) for p in (line.interpolate(k * line.length / n) for k in range(n))]
 
 
+def grid_cell(transform, shape: tuple[int, int], k: int, x: float, y: float) -> tuple[int, int]:
+    """The (row, col) holding point k. A point off the grid is refused: a negative index would wrap."""
+    from rasterio.transform import rowcol
+
+    row, col = rowcol(transform, x, y)
+    if not (0 <= row < shape[0] and 0 <= col < shape[1]):
+        raise ValueError(f'point {k} ({x:.0f}, {y:.0f}) is outside the grid')
+    return int(row), int(col)
+
+
 def snap(points, transform, passable: np.ndarray, max_m: float) -> list[tuple[int, int]]:
     """The nearest passable cell (row, col) to each point; refuses a point farther than max_m."""
-    from rasterio.transform import rowcol
     from scipy.ndimage import distance_transform_edt
 
     if not passable.any():
@@ -58,9 +68,7 @@ def snap(points, transform, passable: np.ndarray, max_m: float) -> list[tuple[in
     _, (rows, cols) = distance_transform_edt(~passable, return_indices=True)
     cells = []
     for k, (x, y) in enumerate(points, 1):
-        row, col = rowcol(transform, x, y)
-        if not (0 <= row < passable.shape[0] and 0 <= col < passable.shape[1]):
-            raise ValueError(f'point {k} ({x:.0f}, {y:.0f}) is outside the grid')
+        row, col = grid_cell(transform, passable.shape, k, x, y)
         near = int(rows[row, col]), int(cols[row, col])
         if CELL_M * np.hypot(near[0] - row, near[1] - col) > max_m:
             raise ValueError(f'point {k}: no passable cell within {max_m} m')
@@ -69,10 +77,10 @@ def snap(points, transform, passable: np.ndarray, max_m: float) -> list[tuple[in
 
 
 def crossing_seconds(speed_kmh: np.ndarray, go: np.ndarray) -> np.ndarray:
-    """Seconds to cross one cell length; infinite (impassable) unless the cell is Go."""
+    """Seconds to cross one cell length; infinite (impassable) unless the cell is Go with a positive speed."""
     with np.errstate(divide='ignore', invalid='ignore'):
         seconds = CELL_M * 3.6 / speed_kmh.astype(np.float64)
-    return np.where((go == GO_OK) & np.isfinite(seconds) & (seconds > 0), seconds, np.inf)
+    return np.where((go == GO_OK) & (seconds > 0), seconds, np.inf)   # a NaN speed compares False
 
 
 def least_time_routes(cost: np.ndarray, cells: list[tuple[int, int]], transform) -> list[dict]:
@@ -80,15 +88,18 @@ def least_time_routes(cost: np.ndarray, cells: list[tuple[int, int]], transform)
     from skimage.graph import MCP_Geometric
 
     routes = []
-    for i, start in enumerate(cells):
-        graph = MCP_Geometric(cost, fully_connected=True)
-        cumulative, _ = graph.find_costs([start])
-        for j in range(i + 1, len(cells)):
-            seconds = float(cumulative[cells[j]])
-            if not (np.isfinite(cost[start]) and np.isfinite(seconds)):
+    for i, start in enumerate(cells[:-1]):
+        ends = cells[i + 1:]
+        cumulative = None
+        if np.isfinite(cost[start]):   # an impassable start reaches nothing
+            graph = MCP_Geometric(cost, fully_connected=True)
+            cumulative, _ = graph.find_costs([start], ends=ends, find_all_ends=True)   # stops once all are settled
+        for j, end in enumerate(ends, i + 1):
+            seconds = np.inf if cumulative is None else float(cumulative[end])
+            if not np.isfinite(seconds):
                 routes.append({'from': i + 1, 'to': j + 1, 'minutes': None, 'length_km': None, 'path': []})
                 continue
-            path = [transform * (col + 0.5, row + 0.5) for row, col in graph.traceback(cells[j])]
+            path = [transform * (col + 0.5, row + 0.5) for row, col in graph.traceback(end)]
             steps = np.diff(np.asarray(path), axis=0)
             routes.append({'from': i + 1, 'to': j + 1, 'minutes': round(seconds / 60, 2),
                            'length_km': round(float(np.hypot(*steps.T).sum()) / 1000, 3), 'path': path})
@@ -102,39 +113,44 @@ def vehicles(run: Path) -> list[str]:
     return names
 
 
+def identity(path: Path) -> dict:
+    return {'path': str(path), **public_identity(file_identity(path))}
+
+
 def make_points(args) -> int:
     import geopandas as gpd
 
     _, grid = read_grid(args.run / 'ground.tif', 255)
-    passable = np.ones(grid['shape'], bool)
+    passable = area_mask(args.area, grid)   # also refuses an area outside EPSG:3006
     for name in vehicles(args.run):
         go, _ = read_grid(args.run / f'go_{name}.tif', 255, grid)
         passable &= go == GO_OK
-    frame = gpd.read_file(args.area)
-    if frame.crs is None or frame.crs.to_epsg() != 3006:
-        raise ValueError(f'{args.area}: expected EPSG:3006, got {frame.crs}')
-    passable &= area_mask(args.area, grid)
-    cells = snap(perimeter_points(frame.union_all(), args.n, args.inset), grid['transform'], passable, args.max_snap)
-    features = [{'type': 'Feature', 'properties': {'id': k},
-                 'geometry': {'type': 'Point', 'coordinates': list(grid['transform'] * (col + 0.5, row + 0.5))}}
-                for k, (row, col) in enumerate(cells, 1)]
-    if args.out.exists():
-        raise FileExistsError(args.out)
-    args.out.write_text(json.dumps({'type': 'FeatureCollection', 'crs': CRS, 'features': features,
-                                    'properties': {'n': args.n, 'inset_m': args.inset, 'reference_run': str(args.run),
-                                                   'git_sha': git_sha()}}, indent=1) + '\n')
+    ring = perimeter_points(gpd.read_file(args.area).union_all(), args.n, args.inset)
+    centres = [grid['transform'] * (col + 0.5, row + 0.5)
+               for row, col in snap(ring, grid['transform'], passable, args.max_snap)]
+    features = [{'type': 'Feature', 'properties': {'id': k, 'snap_m': round(float(np.hypot(cx - x, cy - y)), 1)},
+                 'geometry': {'type': 'Point', 'coordinates': [cx, cy]}}
+                for k, ((x, y), (cx, cy)) in enumerate(zip(ring, centres), 1)]
+    collection = {'type': 'FeatureCollection', 'crs': CRS, 'features': features,
+                  'properties': {'n': args.n, 'inset_m': args.inset, 'max_snap_m': args.max_snap,
+                                 'reference_run': identity(args.run / 'MANIFEST.json'), 'area': identity(args.area),
+                                 'git_sha': git_sha()}}
+    with args.out.open('x') as stream:   # never overwritten
+        stream.write(json.dumps(collection, indent=1, allow_nan=False) + '\n')
     print(f'{args.out}: {len(features)} points')
     return 0
 
 
 def make_routes(args) -> int:
-    from rasterio.transform import rowcol
-
     _, grid = read_grid(args.run / 'ground.tif', 255)
-    points = json.loads(args.points.read_text())['features']
+    collection = json.loads(args.points.read_text())
+    if collection.get('crs') != CRS:
+        raise ValueError(f'{args.points}: expected EPSG:3006 points, got {collection.get("crs")}')
+    points = collection['features']
     if [f['properties']['id'] for f in points] != list(range(1, len(points) + 1)):
         raise ValueError(f'{args.points}: point ids must run 1..n')
-    cells = [rowcol(grid['transform'], *f['geometry']['coordinates']) for f in points]
+    cells = [grid_cell(grid['transform'], grid['shape'], k, *f['geometry']['coordinates'])
+             for k, f in enumerate(points, 1)]
     args.out.mkdir(parents=True)   # never reused or overwritten
     files, summary = {}, {}
     for name in vehicles(args.run):
@@ -155,13 +171,15 @@ def make_routes(args) -> int:
             files[path.name] = public_identity(file_identity(path))
         minutes = [r['minutes'] for r in routes if r['minutes'] is not None]
         summary[name] = {'pairs': len(routes), 'reachable': len(minutes),
+                         'isolated': [k + 1 for k, row in enumerate(matrix)
+                                      if all(v is None for j, v in enumerate(row) if j != k)],
                          'minutes': ({'min': min(minutes), 'median': round(float(np.median(minutes)), 2),
                                       'max': max(minutes)} if minutes else None)}
     inputs = {'run_manifest': args.run / 'MANIFEST.json', 'points': args.points}
     write_json(args.out / 'MANIFEST.json', {
         'git_sha': git_sha(), 'argv': sys.argv[1:] if args.argv is None else args.argv,
         'produced_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'inputs': {k: {'path': str(p), **public_identity(file_identity(p))} for k, p in inputs.items()},
+        'inputs': {k: identity(p) for k, p in inputs.items()},
         'method': 'least time, 8-connected (skimage MCP_Geometric); a cell costs 10 m / speed; only Go cells '
                   'can be entered; symmetric', 'summary': summary, 'files': files})
     print(json.dumps(summary, indent=1))
