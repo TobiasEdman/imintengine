@@ -122,6 +122,37 @@ def identity(path: Path) -> dict:
     return {'path': str(path), **public_identity(file_identity(path))}
 
 
+def load_points(path: Path, grid: dict) -> list[tuple[int, int]]:
+    """The cells of a points file from the points step: EPSG:3006, ids 1..n, every point on the grid."""
+    collection = json.loads(path.read_text())
+    if collection.get('crs') != CRS:
+        raise ValueError(f'{path}: expected EPSG:3006 points, got {collection.get("crs")}')
+    points = collection['features']
+    if [f['properties']['id'] for f in points] != list(range(1, len(points) + 1)):
+        raise ValueError(f'{path}: point ids must run 1..n')
+    return [grid_cell(grid['transform'], grid['shape'], k, *f['geometry']['coordinates'])
+            for k, f in enumerate(points, 1)]
+
+
+def isolated(matrix: list[list[float | None]]) -> list[int]:
+    """The points (1-based) that reach no other point."""
+    return [k + 1 for k, row in enumerate(matrix) if all(v is None for j, v in enumerate(row) if j != k)]
+
+
+def spread(values: list[float]) -> dict | None:
+    return ({'min': min(values), 'median': round(float(np.median(values)), 2), 'max': max(values)}
+            if values else None)
+
+
+def write_manifest(args, method: str, summary: dict, files: dict) -> None:
+    inputs = {'run_manifest': args.run / 'MANIFEST.json', 'points': args.points}
+    write_json(args.out / 'MANIFEST.json', {
+        'git_sha': git_sha(), 'argv': sys.argv[1:] if args.argv is None else args.argv,
+        'produced_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'inputs': {k: identity(p) for k, p in inputs.items()},
+        'method': method, 'summary': summary, 'files': files})
+
+
 def make_points(args) -> int:
     _, grid = read_grid(args.run / 'ground.tif', 255)
     area = read_area(args.area)
@@ -147,14 +178,7 @@ def make_points(args) -> int:
 
 def make_routes(args) -> int:
     _, grid = read_grid(args.run / 'ground.tif', 255)
-    collection = json.loads(args.points.read_text())
-    if collection.get('crs') != CRS:
-        raise ValueError(f'{args.points}: expected EPSG:3006 points, got {collection.get("crs")}')
-    points = collection['features']
-    if [f['properties']['id'] for f in points] != list(range(1, len(points) + 1)):
-        raise ValueError(f'{args.points}: point ids must run 1..n')
-    cells = [grid_cell(grid['transform'], grid['shape'], k, *f['geometry']['coordinates'])
-             for k, f in enumerate(points, 1)]
+    cells = load_points(args.points, grid)
     args.out.mkdir(parents=True)   # never reused or overwritten
     files, summary = {}, {}
     for name in vehicles(args.run):
@@ -174,18 +198,10 @@ def make_routes(args) -> int:
             write_json(path, value)
             files[path.name] = public_identity(file_identity(path))
         minutes = [r['minutes'] for r in routes if r['minutes'] is not None]
-        summary[name] = {'pairs': len(routes), 'reachable': len(minutes),
-                         'isolated': [k + 1 for k, row in enumerate(matrix)
-                                      if all(v is None for j, v in enumerate(row) if j != k)],
-                         'minutes': ({'min': min(minutes), 'median': round(float(np.median(minutes)), 2),
-                                      'max': max(minutes)} if minutes else None)}
-    inputs = {'run_manifest': args.run / 'MANIFEST.json', 'points': args.points}
-    write_json(args.out / 'MANIFEST.json', {
-        'git_sha': git_sha(), 'argv': sys.argv[1:] if args.argv is None else args.argv,
-        'produced_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'inputs': {k: identity(p) for k, p in inputs.items()},
-        'method': 'least time, 8-connected (skimage MCP_Geometric); a cell costs 10 m / speed; only Go cells '
-                  'can be entered; symmetric', 'summary': summary, 'files': files})
+        summary[name] = {'pairs': len(routes), 'reachable': len(minutes), 'isolated': isolated(matrix),
+                         'minutes': spread(minutes)}
+    write_manifest(args, 'least time, 8-connected (skimage MCP_Geometric); a cell costs 10 m / speed; only Go '
+                         'cells can be entered; symmetric', summary, files)
     print(json.dumps(summary, indent=1))
     return 0
 
