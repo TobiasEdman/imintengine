@@ -168,7 +168,8 @@ def pairwise_current(cost: np.ndarray, cells: list[tuple[int, int]]):
         node = {i: int(np.searchsorted(nodes, at[i])) for i in members}
         keep = np.ones(nodes.size, bool)
         keep[node[members[-1]]] = False   # the ground
-        factor = splu(laplacian[keep][:, keep], permc_spec='MMD_AT_PLUS_A', options={'SymmetricMode': True})
+        factor = splu(laplacian[keep][:, keep], permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0.0,
+                      options={'SymmetricMode': True})   # SPD: diagonal pivots, symmetric ordering
         potential = {}   # 1 A in at the point, out at the ground
         for i in members:
             potential[i] = np.zeros(nodes.size)
