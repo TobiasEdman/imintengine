@@ -1,0 +1,229 @@
+"""Least-time routes over a trafficability run: synthetic speed and Go/No-Go rasters."""
+import json
+
+import geopandas as gpd
+import numpy as np
+import pytest
+import rasterio
+from rasterio.transform import from_origin
+from shapely.geometry import MultiPolygon, box
+
+from scripts import build_trafficability as tr
+from scripts import route_trafficability as rt
+
+W, N = 500000.0, 6500000.0   # north-west corner, EPSG:3006
+T = from_origin(W, N, 10, 10)
+SHAPE = (40, 40)
+
+
+def uniform(shape, kmh=36.0):
+    """36 km/h = 10 m/s: one second per 10 m cell, so times are easy to check."""
+    return np.full(shape, kmh, np.float32), np.full(shape, tr.GO_OK, np.uint8)
+
+
+def test_only_go_cells_with_a_positive_speed_can_be_entered():
+    speed = np.array([[36.0, np.nan, 0.0, -36.0, 36.0]], np.float32)
+    go = np.array([[tr.GO_OK] * 4 + [tr.NO_GO]], np.uint8)
+    assert rt.crossing_seconds(speed, go).tolist() == [[1.0] + [np.inf] * 4]
+
+
+def test_a_straight_and_a_diagonal_route_take_the_expected_time():
+    speed, go = uniform((5, 7))
+    cost = rt.crossing_seconds(speed, go)
+    straight, diagonal = rt.least_time_routes(cost, [(2, 0), (2, 6)], T) + \
+        rt.least_time_routes(cost, [(0, 0), (4, 4)], T)
+    # minutes are kept to two decimals (0.6 s), lengths to the metre
+    assert straight['minutes'] == pytest.approx(6 / 60, abs=0.005) and straight['length_km'] == 0.06
+    assert diagonal['minutes'] == pytest.approx(4 * np.sqrt(2) / 60, abs=0.005)
+    assert diagonal['length_km'] == pytest.approx(0.04 * np.sqrt(2), abs=1e-3)
+    assert straight['path'][0] == T * (0.5, 2.5) and straight['path'][-1] == T * (6.5, 2.5)
+
+
+def test_a_route_goes_round_no_go_and_slow_cells():
+    speed, go = uniform((5, 7))
+    go[:4, 3] = tr.NO_GO   # a wall with a gap at the bottom row
+    speed[4, 3] = 18.0     # the gap is slow: two seconds per cell
+    route = rt.least_time_routes(rt.crossing_seconds(speed, go), [(0, 0), (0, 6)], T)[0]
+    cells = [rasterio.transform.rowcol(T, x, y) for x, y in route['path']]
+    assert (4, 3) in cells and all(go[r, c] == tr.GO_OK for r, c in cells)
+    assert route['minutes'] > 6 / 60
+
+
+def test_an_enclosed_or_impassable_point_is_unreachable():
+    speed, go = uniform((5, 5))
+    go[1:4, 1:4] = tr.NO_GO
+    go[2, 2] = tr.GO_OK   # a Go cell walled in
+    cost = rt.crossing_seconds(speed, go)
+    assert rt.least_time_routes(cost, [(0, 0), (2, 2)], T)[0]['minutes'] is None
+    go[0, 0] = tr.NOT_ASSESSED   # the start itself cannot be entered
+    assert rt.least_time_routes(rt.crossing_seconds(speed, go), [(0, 0), (4, 4)], T)[0]['minutes'] is None
+
+
+def test_points_are_spread_clockwise_from_the_north_inside_the_perimeter():
+    square = box(0, 0, 1000, 1000)
+    points = rt.perimeter_points(square, 4, 100)   # the ring is the 800 m square from 100 to 900
+    assert [tuple(round(v) for v in p) for p in points] == [(100, 900), (900, 900), (900, 100), (100, 100)]
+    with pytest.raises(ValueError, match='no interior'):
+        rt.perimeter_points(square, 4, 600)
+
+
+def test_points_follow_the_largest_part_of_the_area():
+    small = box(2000, 3000, 2300, 3300)   # farther north than the large part
+    points = rt.perimeter_points(MultiPolygon([box(0, 0, 1000, 1000), small]), 4, 100)
+    assert [tuple(round(v) for v in p) for p in points] == [(100, 900), (900, 900), (900, 100), (100, 100)]
+
+
+def test_points_snap_to_the_nearest_passable_cell():
+    passable = np.zeros((10, 10), bool)
+    passable[5, 7] = True
+    assert rt.snap([(W + 55, N - 55)], T, passable, 100) == [(5, 7)]   # cell (5, 5) -> 20 m away
+    with pytest.raises(ValueError, match='no passable cell within 10'):
+        rt.snap([(W + 5, N - 5)], T, passable, 10)
+
+
+@pytest.mark.parametrize('x, y', [(W - 5, N + 5), (W + 405, N - 405)])
+def test_a_point_off_the_grid_is_refused(x, y):
+    """North-west of the grid, rowcol gives -1, which would wrap to the opposite edge."""
+    with pytest.raises(ValueError, match='point 1 .* outside the grid'):
+        rt.grid_cell(T, SHAPE, 1, x, y)
+    with pytest.raises(ValueError, match='outside the grid'):
+        rt.snap([(x, y)], T, np.ones(SHAPE, bool), 1000)
+
+
+def write(path, array, nodata, transform=T):
+    with rasterio.open(path, 'w', driver='GTiff', width=array.shape[1], height=array.shape[0], count=1,
+                       dtype=array.dtype.name, crs='EPSG:3006', transform=transform, nodata=nodata) as dst:
+        dst.write(array, 1)
+
+
+def make_run(directory, gos, speed_transform=T):
+    """A run with the given Go/No-Go array per vehicle and 36 km/h on every Go cell."""
+    directory.mkdir()
+    write(directory / 'ground.tif', np.zeros(SHAPE, np.uint8), 255)
+    for name, go in gos.items():
+        speed = np.where(go == tr.GO_OK, 36.0, np.nan).astype(np.float32)
+        write(directory / f'speed_kmh_{name}.tif', speed, np.nan, speed_transform)
+        write(directory / f'go_{name}.tif', go, 255)
+    (directory / 'MANIFEST.json').write_text('{}')
+    return directory
+
+
+def make_area(path, geometry=box(W, N - 400, W + 400, N), crs='EPSG:3006'):
+    gpd.GeoDataFrame(geometry=[geometry], crs=crs).to_file(path)
+    return path
+
+
+def make_points(path, cells, ids=None, crs=rt.CRS):
+    """A points file at the centres of the given (row, col) cells."""
+    features = [{'type': 'Feature', 'properties': {'id': k},
+                 'geometry': {'type': 'Point', 'coordinates': list(T * (col + 0.5, row + 0.5))}}
+                for k, (row, col) in zip(ids or range(1, len(cells) + 1), cells)]
+    path.write_text(json.dumps({'type': 'FeatureCollection', 'crs': crs, 'features': features}))
+    return path
+
+
+def go_everywhere():
+    return np.full(SHAPE, tr.GO_OK, np.uint8)
+
+
+@pytest.fixture
+def run(tmp_path):
+    """A 40 x 40 cell run for two vehicles; the second cannot cross a north-south wall."""
+    blocked = go_everywhere()
+    blocked[:, 20] = tr.NO_GO
+    make_area(tmp_path / 'area.gpkg')
+    return make_run(tmp_path / 'run', {'fast': go_everywhere(), 'blocked': blocked})
+
+
+def points_args(run, area, out, n='4', inset='50'):
+    return ['points', '--area', str(area), '--run', str(run), '--n', n, '--inset', inset, '--out', str(out)]
+
+
+def snapped(points):
+    """(row, col) and snap distance of each point in a points file."""
+    return [(rasterio.transform.rowcol(T, *f['geometry']['coordinates']), f['properties']['snap_m'])
+            for f in json.loads(points.read_text())['features']]
+
+
+def test_points_snap_to_cells_go_for_every_vehicle(tmp_path):
+    first = go_everywhere()
+    first[3:8, 3:8] = tr.NO_GO   # around point 1, which falls in cell (5, 5)
+    run = make_run(tmp_path / 'run', {'a': first, 'b': go_everywhere()})
+    points = tmp_path / 'points.geojson'
+    assert rt.main(points_args(run, make_area(tmp_path / 'area.gpkg'), points)) == 0
+    (row, col), snap_m = snapped(points)[0]
+    assert first[row, col] == tr.GO_OK and sorted((abs(row - 5), abs(col - 5))) == [0, 3]
+    assert 20 < snap_m < 40   # the ring point is at a cell corner, the snapped centre 2.5-3.5 cells off
+
+
+def test_points_snap_to_cells_inside_the_area(tmp_path):
+    go = go_everywhere()
+    go[10:23, 10:23] = tr.NO_GO   # the area's cells around point 1, in cell (15, 15)
+    run = make_run(tmp_path / 'run', {'v': go})
+    area = make_area(tmp_path / 'area.gpkg', box(W + 100, N - 300, W + 300, N - 100))   # rows and cols 10-29
+    points = tmp_path / 'points.geojson'
+    assert rt.main(points_args(run, area, points)) == 0
+    (row, col), _ = snapped(points)[0]
+    # the nearest Go cell is outside the area, 6 cells west or north; inside, 8 cells south or east
+    assert min(row, col) >= 10 and sorted((abs(row - 15), abs(col - 15))) == [0, 8]
+
+
+def test_bad_inputs_are_refused(run, tmp_path):
+    area, points = tmp_path / 'area.gpkg', tmp_path / 'points.geojson'
+    with pytest.raises(SystemExit):
+        rt.main(points_args(run, area, points, n='1'))
+    wgs84 = make_area(tmp_path / 'wgs84.gpkg', box(15.0, 58.0, 15.1, 58.1), crs='EPSG:4326')
+    with pytest.raises(ValueError, match='EPSG:3006'):
+        rt.main(points_args(run, wgs84, points))
+    assert rt.main(points_args(run, area, points)) == 0
+    with pytest.raises(FileExistsError):
+        rt.main(points_args(run, area, points))
+    for name, bad, message in (
+            ('ids.geojson', make_points(tmp_path / 'ids.geojson', [(5, 5), (5, 30)], ids=[1, 3]), 'ids must run'),
+            ('crs.geojson', make_points(tmp_path / 'crs.geojson', [(5, 5), (5, 30)], crs=None), 'EPSG:3006'),
+            ('off.geojson', make_points(tmp_path / 'off.geojson', [(5, 5), (-1, 5)]), 'point 2 .* outside')):
+        with pytest.raises(ValueError, match=message):
+            rt.main(['routes', '--run', str(run), '--points', str(bad), '--out', str(tmp_path / name[:-8])])
+    shifted = make_run(tmp_path / 'shifted', {'v': go_everywhere()}, speed_transform=from_origin(W + 10, N, 10, 10))
+    with pytest.raises(ValueError, match='differs'):
+        rt.main(['routes', '--run', str(shifted), '--points', str(points), '--out', str(tmp_path / 'routes')])
+
+
+def test_a_walled_in_point_is_named_isolated(tmp_path):
+    go = go_everywhere()
+    go[9:14, 9:14] = tr.NO_GO
+    go[11, 11] = tr.GO_OK   # point 2 sits on a one-cell island
+    run = make_run(tmp_path / 'run', {'v': go})
+    points = make_points(tmp_path / 'points.geojson', [(2, 2), (11, 11), (30, 30)])
+    out = tmp_path / 'routes'
+    assert rt.main(['routes', '--run', str(run), '--points', str(points), '--out', str(out)]) == 0
+    summary = json.loads((out / 'MANIFEST.json').read_text())['summary']['v']
+    assert summary['isolated'] == [2] and (summary['pairs'], summary['reachable']) == (3, 1)
+
+
+def test_end_to_end_points_then_routes(run, tmp_path):
+    points = tmp_path / 'points.geojson'
+    assert rt.main(points_args(run, tmp_path / 'area.gpkg', points)) == 0
+    collection = json.loads(points.read_text())
+    assert [f['properties']['id'] for f in collection['features']] == [1, 2, 3, 4]
+    assert collection['properties']['reference_run']['path'] == str(run / 'MANIFEST.json')
+    assert {'sha256', 'size'} <= set(collection['properties']['area'])
+    out = tmp_path / 'routes'
+    argv = ['routes', '--run', str(run), '--points', str(points), '--out', str(out)]
+    assert rt.main(argv) == 0
+    fast = json.loads((out / 'times_fast.json').read_text())['minutes']
+    assert all(fast[i][i] == 0.0 for i in range(4))
+    assert all(fast[i][j] == fast[j][i] and fast[i][j] > 0 for i in range(4) for j in range(4) if i != j)
+    blocked = json.loads((out / 'times_blocked.json').read_text())['minutes']
+    assert blocked[0][1] is None and blocked[0][3] is not None   # points 1-2 sit across the wall, 1-4 do not
+    assert len(json.loads((out / 'routes_fast.geojson').read_text())['features']) == 6
+    manifest = json.loads((out / 'MANIFEST.json').read_text())
+    assert manifest['argv'] == argv and 'only Go cells' in manifest['method']
+    assert {k: v['path'] for k, v in manifest['inputs'].items()} == {'run_manifest': str(run / 'MANIFEST.json'),
+                                                                     'points': str(points)}
+    pairs = [fast[i][j] for i in range(4) for j in range(i + 1, 4)]   # four sides, two longer diagonals
+    assert manifest['summary']['fast'] == {'pairs': 6, 'reachable': 6, 'isolated': [], 'minutes': {
+        'min': min(pairs), 'median': round(float(np.median(pairs)), 2), 'max': max(pairs)}}
+    assert manifest['summary']['blocked']['reachable'] == 2 and manifest['summary']['blocked']['isolated'] == []
+    with pytest.raises(FileExistsError):
+        rt.main(argv)

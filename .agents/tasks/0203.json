@@ -1,0 +1,13 @@
+{
+  "id": "0203",
+  "subject": "Trafficability: least-time routes between perimeter points",
+  "description": "Tobias 2026-12-21: a fastest-route example on the trafficability layer, with 8 points spread evenly close to the area perimeter and every pair, shown on the local page. Adds scripts/route_trafficability.py with two steps. points: N points evenly along a ring --inset m inside the perimeter, clockwise from north, snapped to the nearest cell Go for every vehicle in a reference run. routes: the least-time route between every pair per vehicle (scikit-image MCP_Geometric, 8-connected, a cell costs 10 m / speed, only Go cells can be entered, so a pair can be unreachable), with a minute matrix and a MANIFEST. Tobias chose to keep unreachable points as they are and mark them on the page. Not in scope: passing deep peat at a penalty, snapping to the connected network, the page itself (local, never published), any data or output.",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/kvarn-routes",
+  "created_at": "2026-12-21T17:00:47Z",
+  "updated_at": "2026-12-21T17:02:05Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-21T17:02:05Z"
+}
