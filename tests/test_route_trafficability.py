@@ -239,10 +239,11 @@ def test_a_walled_in_point_is_named_isolated(tmp_path):
     go[11, 11] = tr.GO_OK   # point 2 sits on a one-cell island
     run = make_run(tmp_path / 'run', {'v': go})
     points = make_points(tmp_path / 'points.geojson', [(2, 2), (11, 11), (30, 30)])
-    out = tmp_path / 'routes'
-    assert rt.main(['routes', '--run', str(run), '--points', str(points), '--out', str(out)]) == 0
-    summary = json.loads((out / 'MANIFEST.json').read_text())['summary']['v']
-    assert summary['isolated'] == [2] and (summary['pairs'], summary['reachable']) == (3, 1)
+    for step in ('routes', 'current'):
+        out = tmp_path / step
+        assert rt.main([step, '--run', str(run), '--points', str(points), '--out', str(out)]) == 0
+        summary = json.loads((out / 'MANIFEST.json').read_text())['summary']['v']
+        assert summary['isolated'] == [2] and (summary['pairs'], summary['reachable']) == (3, 1)
 
 
 def test_end_to_end_points_then_routes(run, tmp_path):
@@ -382,8 +383,11 @@ def test_end_to_end_points_then_current(run, tmp_path):
     out = tmp_path / 'current'
     argv = ['current', '--run', str(run), '--points', str(points), '--out', str(out)]
     assert rt.main(argv) == 0
+    manifest = json.loads((out / 'MANIFEST.json').read_text())
     for name in ('fast', 'blocked'):
         resistance = json.loads((out / f'resistance_{name}.json').read_text())['minutes']
+        with rasterio.open(out / f'current_{name}.tif') as src:
+            assert manifest['summary'][name]['max_current_a'] == round(float(np.nanmax(src.read(1))), 3) > 0
         times = json.loads((tmp_path / 'routes' / f'times_{name}.json').read_text())['minutes']
         assert all(resistance[i][i] == 0.0 for i in range(4))
         for i in range(4):
@@ -393,7 +397,6 @@ def test_end_to_end_points_then_current(run, tmp_path):
     with rasterio.open(out / 'current_blocked.tif') as src:
         blocked = src.read(1)
     assert np.isnan(blocked[:, 20]).all() and np.nanmin(blocked) >= 0 and np.nanmax(blocked) > 0
-    manifest = json.loads((out / 'MANIFEST.json').read_text())
     assert manifest['inputs'] == {'run_manifest': file_id(run / 'MANIFEST.json'), 'points': file_id(points)}
     assert manifest['argv'] == argv and 'Circuitscape pairwise' in manifest['method']
     assert set(manifest['files']) == {f'{kind}_{name}.{ext}' for name in ('fast', 'blocked')
