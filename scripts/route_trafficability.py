@@ -5,8 +5,9 @@ Two steps, so every year and vehicle uses the same points:
 
   points  N points spread evenly along a ring --inset metres inside the area's perimeter, starting
           at its northernmost vertex and going clockwise, each snapped to the nearest cell inside
-          the area that is Go for every vehicle in a reference run (at most --max-snap metres away).
-          The points file records the reference run, the area and each point's snap distance.
+          the area that is Go for every vehicle in a reference run. The snap distance, from the ring
+          point to the snapped cell's centre, is at most --max-snap metres and is recorded per point
+          with the reference run and the area.
   routes  For one run, the least-time route between every pair of points, per vehicle: 8-connected
           cells (scikit-image MCP_Geometric), each costing the time to cross it at the run's speed.
           A cell that is not Go (No-Go, water, deep peat, developed land, no data) cannot be
@@ -29,7 +30,7 @@ import numpy as np
 
 from imint.inference.lclu import public_identity, write_json
 from imint.sealed_io import file_identity
-from scripts.build_trafficability import CELL_M, GO_OK, area_mask, git_sha, read_grid
+from scripts.build_trafficability import CELL_M, GO_OK, area_mask, git_sha, read_area, read_grid
 
 CRS = {'type': 'name', 'properties': {'name': 'urn:ogc:def:crs:EPSG::3006'}}
 
@@ -59,21 +60,24 @@ def grid_cell(transform, shape: tuple[int, int], k: int, x: float, y: float) -> 
     return int(row), int(col)
 
 
-def snap(points, transform, passable: np.ndarray, max_m: float) -> list[tuple[int, int]]:
-    """The nearest passable cell (row, col) to each point; refuses a point farther than max_m."""
+def snap(points, transform, passable: np.ndarray, max_m: float) -> list[tuple[tuple[int, int], float]]:
+    """The nearest passable cell (row, col) to each point's cell, and the metres from the point to that
+    cell's centre; refuses a point whose snapped centre is farther than max_m."""
     from scipy.ndimage import distance_transform_edt
 
     if not passable.any():
         raise ValueError('no passable cell to snap to')
     _, (rows, cols) = distance_transform_edt(~passable, return_indices=True)
-    cells = []
+    snapped = []
     for k, (x, y) in enumerate(points, 1):
         row, col = grid_cell(transform, passable.shape, k, x, y)
         near = int(rows[row, col]), int(cols[row, col])
-        if CELL_M * np.hypot(near[0] - row, near[1] - col) > max_m:
+        cx, cy = transform * (near[1] + 0.5, near[0] + 0.5)
+        metres = float(np.hypot(cx - x, cy - y))
+        if metres > max_m:
             raise ValueError(f'point {k}: no passable cell within {max_m} m')
-        cells.append(near)
-    return cells
+        snapped.append((near, metres))
+    return snapped
 
 
 def crossing_seconds(speed_kmh: np.ndarray, go: np.ndarray) -> np.ndarray:
@@ -118,25 +122,24 @@ def identity(path: Path) -> dict:
 
 
 def make_points(args) -> int:
-    import geopandas as gpd
-
     _, grid = read_grid(args.run / 'ground.tif', 255)
-    passable = area_mask(args.area, grid)   # also refuses an area outside EPSG:3006
+    area = read_area(args.area)
+    passable = area_mask(area, grid)
     for name in vehicles(args.run):
         go, _ = read_grid(args.run / f'go_{name}.tif', 255, grid)
         passable &= go == GO_OK
-    ring = perimeter_points(gpd.read_file(args.area).union_all(), args.n, args.inset)
-    centres = [grid['transform'] * (col + 0.5, row + 0.5)
-               for row, col in snap(ring, grid['transform'], passable, args.max_snap)]
-    features = [{'type': 'Feature', 'properties': {'id': k, 'snap_m': round(float(np.hypot(cx - x, cy - y)), 1)},
-                 'geometry': {'type': 'Point', 'coordinates': [cx, cy]}}
-                for k, ((x, y), (cx, cy)) in enumerate(zip(ring, centres), 1)]
+    snapped = snap(perimeter_points(area.union_all(), args.n, args.inset), grid['transform'], passable,
+                   args.max_snap)
+    features = [{'type': 'Feature', 'properties': {'id': k, 'snap_m': round(metres, 1)},
+                 'geometry': {'type': 'Point', 'coordinates': list(grid['transform'] * (col + 0.5, row + 0.5))}}
+                for k, ((row, col), metres) in enumerate(snapped, 1)]
     collection = {'type': 'FeatureCollection', 'crs': CRS, 'features': features,
                   'properties': {'n': args.n, 'inset_m': args.inset, 'max_snap_m': args.max_snap,
                                  'reference_run': identity(args.run / 'MANIFEST.json'), 'area': identity(args.area),
                                  'git_sha': git_sha()}}
+    text = json.dumps(collection, indent=1, allow_nan=False) + '\n'   # a failure here leaves no file
     with args.out.open('x') as stream:   # never overwritten
-        stream.write(json.dumps(collection, indent=1, allow_nan=False) + '\n')
+        stream.write(text)
     print(f'{args.out}: {len(features)} points')
     return 0
 
@@ -194,7 +197,8 @@ def main(argv: list[str] | None = None) -> int:
     points.add_argument('--run', type=Path, required=True, help='reference build_trafficability run')
     points.add_argument('--n', type=int, default=8)
     points.add_argument('--inset', type=float, default=200.0, help='metres inside the perimeter')
-    points.add_argument('--max-snap', type=float, default=300.0, help='metres to the nearest passable cell')
+    points.add_argument('--max-snap', type=float, default=300.0,
+                        help='metres from a ring point to its snapped cell centre')
     points.add_argument('--out', type=Path, required=True, help='new points GeoJSON')
     routes = steps.add_parser('routes', help='least-time routes between every pair of points, per vehicle')
     routes.add_argument('--run', type=Path, required=True, help='build_trafficability run')
@@ -204,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
     args.argv = argv
     if args.step == 'points' and args.n < 2:
         parser.error('--n must be at least 2')
+    if args.step == 'points' and not all(np.isfinite(v) and v >= 0 for v in (args.inset, args.max_snap)):
+        parser.error('--inset and --max-snap must be finite and not negative')
     return make_points(args) if args.step == 'points' else make_routes(args)
 
 
