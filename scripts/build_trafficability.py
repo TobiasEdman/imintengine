@@ -273,14 +273,20 @@ def read_grid(path: Path, nodata: float, template=None):
     return array, grid
 
 
-def area_mask(path: Path, grid: dict) -> np.ndarray:
-    """True inside the area polygon(s), which must be in EPSG:3006."""
+def read_area(path: Path):
+    """The area polygon(s) as a GeoDataFrame, which must be in EPSG:3006."""
     import geopandas as gpd
-    from rasterio.features import geometry_mask
 
     frame = gpd.read_file(path)
     if frame.crs is None or frame.crs.to_epsg() != 3006:
         raise ValueError(f'{path}: expected EPSG:3006, got {frame.crs}')
+    return frame
+
+
+def area_mask(frame, grid: dict) -> np.ndarray:
+    """True inside the area polygon(s) of a read_area frame."""
+    from rasterio.features import geometry_mask
+
     return geometry_mask(frame.geometry, out_shape=grid['shape'], transform=grid['transform'], invert=True)
 
 
@@ -340,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     if (transform.a, transform.e) != (CELL_M, -CELL_M):
         raise ValueError(f'{args.land_cover}: expected a {CELL_M:g} m grid')
     bounds = (transform.c, transform.f - CELL_M * shape[0], transform.c + CELL_M * shape[1], transform.f)
-    inside = area_mask(args.area, grid) if args.area else np.ones(shape, bool)
+    inside = area_mask(read_area(args.area), grid) if args.area else np.ones(shape, bool)
 
     resolution = config['slope_resolution_m']
     fine = horn_slope(dtm_mosaic(tiles, bounds, resolution), resolution)[1:-1, 1:-1]
