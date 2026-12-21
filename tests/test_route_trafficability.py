@@ -1,4 +1,5 @@
 """Least-time routes over a trafficability run: synthetic speed and Go/No-Go rasters."""
+import hashlib
 import json
 
 import geopandas as gpd
@@ -76,7 +77,8 @@ def test_points_follow_the_largest_part_of_the_area():
 def test_points_snap_to_the_nearest_passable_cell():
     passable = np.zeros((10, 10), bool)
     passable[5, 7] = True
-    assert rt.snap([(W + 55, N - 55)], T, passable, 100) == [((5, 7), 20.0)]   # cell (5, 5) -> 20 m away
+    assert rt.snap([(W + 55, N - 55)], T, passable, 100) == [((5, 7), (W + 75, N - 55), 20.0)]   # cell (5, 5)
+    assert rt.snap([(W + 55, N - 55)], T, passable, 20)[0][2] == 20.0   # exactly at the limit is allowed
     with pytest.raises(ValueError, match='no passable cell within 10'):
         rt.snap([(W + 5, N - 5)], T, passable, 10)
 
@@ -87,7 +89,7 @@ def test_the_snap_limit_is_the_recorded_distance_from_the_point():
     passable[5, 7] = True
     with pytest.raises(ValueError, match='no passable cell within 25'):
         rt.snap([(W + 50, N - 50)], T, passable, 25)
-    [(cell, metres)] = rt.snap([(W + 50, N - 50)], T, passable, 25.5)
+    [(cell, _, metres)] = rt.snap([(W + 50, N - 50)], T, passable, 25.5)
     assert cell == (5, 7) and metres == pytest.approx(np.hypot(25, 5))
 
 
@@ -140,6 +142,11 @@ def make_points(path, cells, ids=None, crs=rt.CRS):
     return path
 
 
+def file_id(path):
+    """The identity a points file or MANIFEST records, computed without the code under test."""
+    return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'size': path.stat().st_size}
+
+
 def go_everywhere():
     return np.full(SHAPE, tr.GO_OK, np.uint8)
 
@@ -186,6 +193,7 @@ def test_points_snap_to_cells_inside_the_area(tmp_path):
     (row, col), _ = snapped(points)[0]
     # the nearest Go cell is outside the area, 6 cells west or north; inside, 8 cells south or east
     assert min(row, col) >= 10 and sorted((abs(row - 15), abs(col - 15))) == [0, 8]
+    assert rt.main(points_args(run, area, tmp_path / 'perimeter.geojson', inset='0')) == 0   # ring on the edge
 
 
 def test_bad_inputs_are_refused(run, tmp_path):
@@ -237,8 +245,8 @@ def test_end_to_end_points_then_routes(run, tmp_path):
     collection = json.loads(points.read_text())
     assert [f['properties']['id'] for f in collection['features']] == [1, 2, 3, 4]
     assert collection['properties'] == {'n': 4, 'inset_m': 50.0, 'max_snap_m': 300.0,
-                                        'reference_run': rt.identity(run / 'MANIFEST.json'),
-                                        'area': rt.identity(tmp_path / 'area.gpkg'), 'git_sha': rt.git_sha()}
+                                        'reference_run': file_id(run / 'MANIFEST.json'),
+                                        'area': file_id(tmp_path / 'area.gpkg'), 'git_sha': rt.git_sha()}
     out = tmp_path / 'routes'
     argv = ['routes', '--run', str(run), '--points', str(points), '--out', str(out)]
     assert rt.main(argv) == 0
@@ -250,8 +258,7 @@ def test_end_to_end_points_then_routes(run, tmp_path):
     assert len(json.loads((out / 'routes_fast.geojson').read_text())['features']) == 6
     manifest = json.loads((out / 'MANIFEST.json').read_text())
     assert manifest['argv'] == argv and 'only Go cells' in manifest['method']
-    assert {k: v['path'] for k, v in manifest['inputs'].items()} == {'run_manifest': str(run / 'MANIFEST.json'),
-                                                                     'points': str(points)}
+    assert manifest['inputs'] == {'run_manifest': file_id(run / 'MANIFEST.json'), 'points': file_id(points)}
     pairs = [fast[i][j] for i in range(4) for j in range(i + 1, 4)]   # four sides, two longer diagonals
     assert manifest['summary']['fast'] == {'pairs': 6, 'reachable': 6, 'isolated': [], 'minutes': {
         'min': min(pairs), 'median': round(float(np.median(pairs)), 2), 'max': max(pairs)}}

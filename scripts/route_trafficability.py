@@ -4,10 +4,10 @@
 Two steps, so every year and vehicle uses the same points:
 
   points  N points spread evenly along a ring --inset metres inside the area's perimeter, starting
-          at its northernmost vertex and going clockwise, each snapped to the nearest cell inside
-          the area that is Go for every vehicle in a reference run. The snap distance, from the ring
-          point to the snapped cell's centre, is at most --max-snap metres and is recorded per point
-          with the reference run and the area.
+          at its northernmost vertex and going clockwise, each snapped to the cell nearest its own
+          cell that lies inside the area and is Go for every vehicle in a reference run. The snap
+          distance, from the ring point to the snapped cell's centre, is at most --max-snap metres
+          and is recorded per point with the reference run and the area.
   routes  For one run, the least-time route between every pair of points, per vehicle: 8-connected
           cells (scikit-image MCP_Geometric), each costing the time to cross it at the run's speed.
           A cell that is not Go (No-Go, water, deep peat, developed land, no data) cannot be
@@ -60,9 +60,10 @@ def grid_cell(transform, shape: tuple[int, int], k: int, x: float, y: float) -> 
     return int(row), int(col)
 
 
-def snap(points, transform, passable: np.ndarray, max_m: float) -> list[tuple[tuple[int, int], float]]:
-    """The nearest passable cell (row, col) to each point's cell, and the metres from the point to that
-    cell's centre; refuses a point whose snapped centre is farther than max_m."""
+def snap(points, transform, passable: np.ndarray,
+         max_m: float) -> list[tuple[tuple[int, int], tuple[float, float], float]]:
+    """The passable cell (row, col) nearest each point's cell, its centre and the metres from the point
+    to that centre; refuses a point whose snapped centre is farther than max_m."""
     from scipy.ndimage import distance_transform_edt
 
     if not passable.any():
@@ -76,7 +77,7 @@ def snap(points, transform, passable: np.ndarray, max_m: float) -> list[tuple[tu
         metres = float(np.hypot(cx - x, cy - y))
         if metres > max_m:
             raise ValueError(f'point {k}: no passable cell within {max_m} m')
-        snapped.append((near, metres))
+        snapped.append((near, (cx, cy), metres))
     return snapped
 
 
@@ -131,8 +132,8 @@ def make_points(args) -> int:
     snapped = snap(perimeter_points(area.union_all(), args.n, args.inset), grid['transform'], passable,
                    args.max_snap)
     features = [{'type': 'Feature', 'properties': {'id': k, 'snap_m': round(metres, 1)},
-                 'geometry': {'type': 'Point', 'coordinates': list(grid['transform'] * (col + 0.5, row + 0.5))}}
-                for k, ((row, col), metres) in enumerate(snapped, 1)]
+                 'geometry': {'type': 'Point', 'coordinates': list(centre)}}
+                for k, (_, centre, metres) in enumerate(snapped, 1)]
     collection = {'type': 'FeatureCollection', 'crs': CRS, 'features': features,
                   'properties': {'n': args.n, 'inset_m': args.inset, 'max_snap_m': args.max_snap,
                                  'reference_run': identity(args.run / 'MANIFEST.json'), 'area': identity(args.area),
