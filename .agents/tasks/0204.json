@@ -1,0 +1,10 @@
+{
+  "id": "0204",
+  "subject": "Routes: close the #200 delta review P3s",
+  "description": "Tobias 2026-12-21 (yes to a follow-up PR): fix the five P3 findings of the #200 delta review (notes 7920883567) in scripts/route_trafficability.py. Pin the off-grid check per axis on a non-square grid; serialize the points file before creating it, and refuse a non-finite or negative --inset/--max-snap; assert the recorded provenance exactly (area and run identities, max_snap_m, snap_m); measure the snap limit and snap_m the same way, from the ring point; read the area once (build_trafficability gains read_area, and area_mask takes the frame). Not in scope: any change to the routes, the page (local, never published), any data or output.",
+  "status": "pending",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/kvarn-routes-p3",
+  "created_at": "2026-12-21T19:59:39Z",
+  "updated_at": "2026-12-21T19:59:39Z"
+}
