@@ -214,9 +214,15 @@ def test_bad_inputs_are_refused(run, tmp_path):
             ('off.geojson', make_points(tmp_path / 'off.geojson', [(5, 5), (-1, 5)]), 'point 2 .* outside')):
         with pytest.raises(ValueError, match=message):
             rt.main(['routes', '--run', str(run), '--points', str(bad), '--out', str(tmp_path / name[:-8])])
-    shifted = make_run(tmp_path / 'shifted', {'v': go_everywhere()}, speed_transform=from_origin(W + 10, N, 10, 10))
-    with pytest.raises(ValueError, match='differs'):
-        rt.main(['routes', '--run', str(shifted), '--points', str(points), '--out', str(tmp_path / 'routes')])
+    shift = from_origin(W + 10, N, 10, 10)
+    shifted_speed = make_run(tmp_path / 'shifted_speed', {'v': go_everywhere()}, speed_transform=shift)
+    shifted_go = make_run(tmp_path / 'shifted_go', {'v': go_everywhere()})
+    write(shifted_go / 'go_v.tif', go_everywhere(), 255, shift)
+    for step in ('routes', 'current'):
+        for shifted in (shifted_speed, shifted_go):
+            with pytest.raises(ValueError, match='differs'):
+                rt.main([step, '--run', str(shifted), '--points', str(points),
+                         '--out', str(tmp_path / f'{step}-{shifted.name}')])
 
 
 def test_a_points_file_that_cannot_be_written_is_not_left_behind(run, tmp_path, monkeypatch):
@@ -263,5 +269,136 @@ def test_end_to_end_points_then_routes(run, tmp_path):
     assert manifest['summary']['fast'] == {'pairs': 6, 'reachable': 6, 'isolated': [], 'minutes': {
         'min': min(pairs), 'median': round(float(np.median(pairs)), 2), 'max': max(pairs)}}
     assert manifest['summary']['blocked']['reachable'] == 2 and manifest['summary']['blocked']['isolated'] == []
+    with pytest.raises(FileExistsError):
+        rt.main(argv)
+
+
+def strip(costs):
+    """A 3-row grid where only the middle row conducts, with the given crossing times."""
+    cost = np.full((3, len(costs)), np.inf)
+    cost[1] = costs
+    return cost
+
+
+def test_a_corridor_conducts_like_its_least_time():
+    """In series, the resistance is the sum of the edges' mean crossing times: the least time."""
+    cost = strip([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    current, seconds = rt.pairwise_current(cost, [(1, 0), (1, 5)])
+    assert seconds[0][1] == pytest.approx(1.5 + 2.5 + 3.5 + 4.5 + 5.5) and seconds[0][0] == 0.0
+    route = rt.least_time_routes(cost, [(1, 0), (1, 5)], T)[0]
+    assert seconds[0][1] == pytest.approx(60 * route['minutes'], abs=0.6)   # minutes keep two decimals
+    assert current[1].tolist() == pytest.approx([1.0] * 6)   # 1 A through every cell, the ends included
+    assert np.isnan(current[[0, 2]]).all()
+    diagonal = np.where(np.eye(4, dtype=bool), 2.0, np.inf)
+    assert rt.pairwise_current(diagonal, [(0, 0), (3, 3)])[1][0][1] == pytest.approx(3 * 2.0 * np.sqrt(2))
+
+
+def test_points_on_one_cell_have_no_resistance():
+    current, seconds = rt.pairwise_current(strip([1.0, 1.0, 1.0]), [(1, 1), (1, 1)])
+    assert seconds[0][1] == 0.0 and current[1].tolist() == [0.0, 1.0, 0.0]
+
+
+def test_parallel_corridors_conduct_better_than_one():
+    open_grid = np.ones((5, 5))
+    walled = open_grid.copy()
+    walled[:4, 2] = np.inf   # one gap left, in the bottom row
+    ends = [(2, 0), (2, 4)]
+    r_open, r_walled = (rt.pairwise_current(c, ends)[1][0][1] for c in (open_grid, walled))
+    assert 0 < r_open < 4.0   # the straight least time
+    assert r_open < r_walled < 4 * np.sqrt(2)   # the least time through the gap: four diagonal steps
+
+
+def dense_reference(cost, cells):
+    """Effective resistance and summed cell current from the pseudo-inverse of a Laplacian built cell by cell."""
+    index = {cell: k for k, cell in enumerate(zip(*np.nonzero(np.isfinite(cost))))}
+    laplacian = np.zeros((len(index), len(index)))
+    links = []
+    for (r, c), k in index.items():
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                m = index.get((r + dr, c + dc))
+                if m is not None and (dr, dc) != (0, 0):
+                    g = 1 / ((cost[r, c] + cost[r + dr, c + dc]) / 2 * np.hypot(dr, dc))
+                    laplacian[k, m] -= g
+                    laplacian[k, k] += g
+                    links.append((k, m, g))
+    plus = np.linalg.pinv(laplacian)
+    resistance, through = {}, np.zeros(len(index))
+    for x, i in enumerate(cells):
+        for j in cells[x + 1:]:
+            injected = np.zeros(len(index))
+            injected[index[i]], injected[index[j]] = 1, -1
+            v = plus @ injected
+            resistance[i, j] = v[index[i]] - v[index[j]]
+            pair = np.abs(injected)
+            for k, m, g in links:   # each link twice, once from each end
+                pair[k] += abs(g * (v[k] - v[m]))
+            through += pair / 2
+    current = np.full(cost.shape, np.nan)
+    for cell, k in index.items():
+        current[cell] = through[k]
+    return resistance, current
+
+
+def test_the_sparse_solve_matches_a_dense_reference():
+    cost = np.random.default_rng(7).uniform(1, 5, (6, 7))
+    for hole in ((1, 1), (2, 4), (4, 2), (3, 5)):
+        cost[hole] = np.inf
+    cells = [(0, 0), (5, 6), (3, 0), (0, 6)]
+    current, seconds = rt.pairwise_current(cost, cells)
+    resistance, reference = dense_reference(cost, cells)
+    assert all(seconds[i][j] == pytest.approx(resistance[cells[i], cells[j]], rel=1e-9)
+               for i in range(4) for j in range(i + 1, 4))
+    assert np.allclose(current, reference, equal_nan=True, rtol=1e-9)
+
+
+def test_points_in_separate_parts_or_on_impassable_cells_are_not_connected():
+    cost = np.full((5, 9), np.inf)
+    cost[1, 0:3] = cost[1, 5:9] = 1.0   # two islands
+    cells = [(1, 0), (1, 2), (1, 5), (1, 8), (3, 3), (3, 3)]   # the last two share an impassable cell
+    current, seconds = rt.pairwise_current(cost, cells)
+    assert seconds[0][1] == pytest.approx(2.0) and seconds[2][3] == pytest.approx(3.0)
+    assert all(seconds[i][j] is None for i, j in ((0, 2), (1, 3), (0, 4), (3, 4), (4, 5)))
+    assert rt.isolated(seconds) == [5, 6] and np.isnan(current[3, 3])
+    assert current[1, 0:3].tolist() == pytest.approx([1.0] * 3) and current[1, 5:9].tolist() == pytest.approx([1.0] * 4)
+
+
+def test_on_one_corridor_the_resistance_is_the_route_time(tmp_path):
+    go = np.full(SHAPE, tr.NO_GO, np.uint8)
+    go[7, 3:31] = tr.GO_OK
+    run = make_run(tmp_path / 'run', {'v': go})
+    points = make_points(tmp_path / 'points.geojson', [(7, 3), (7, 30)])
+    for step in ('routes', 'current'):
+        assert rt.main([step, '--run', str(run), '--points', str(points), '--out', str(tmp_path / step)]) == 0
+    resistance = json.loads((tmp_path / 'current' / 'resistance_v.json').read_text())['minutes']
+    assert resistance == json.loads((tmp_path / 'routes' / 'times_v.json').read_text())['minutes'] == [
+        [0.0, 0.45], [0.45, 0.0]]   # 27 steps of one second
+
+
+def test_end_to_end_points_then_current(run, tmp_path):
+    points = tmp_path / 'points.geojson'
+    assert rt.main(points_args(run, tmp_path / 'area.gpkg', points)) == 0
+    assert rt.main(['routes', '--run', str(run), '--points', str(points), '--out', str(tmp_path / 'routes')]) == 0
+    out = tmp_path / 'current'
+    argv = ['current', '--run', str(run), '--points', str(points), '--out', str(out)]
+    assert rt.main(argv) == 0
+    for name in ('fast', 'blocked'):
+        resistance = json.loads((out / f'resistance_{name}.json').read_text())['minutes']
+        times = json.loads((tmp_path / 'routes' / f'times_{name}.json').read_text())['minutes']
+        assert all(resistance[i][i] == 0.0 for i in range(4))
+        for i in range(4):
+            for j in range(4):
+                assert resistance[i][j] == resistance[j][i] and (resistance[i][j] is None) == (times[i][j] is None)
+                assert resistance[i][j] is None or resistance[i][j] <= times[i][j]
+    with rasterio.open(out / 'current_blocked.tif') as src:
+        blocked = src.read(1)
+    assert np.isnan(blocked[:, 20]).all() and np.nanmin(blocked) >= 0 and np.nanmax(blocked) > 0
+    manifest = json.loads((out / 'MANIFEST.json').read_text())
+    assert manifest['inputs'] == {'run_manifest': file_id(run / 'MANIFEST.json'), 'points': file_id(points)}
+    assert manifest['argv'] == argv and 'Circuitscape pairwise' in manifest['method']
+    assert set(manifest['files']) == {f'{kind}_{name}.{ext}' for name in ('fast', 'blocked')
+                                      for kind, ext in (('current', 'tif'), ('resistance', 'json'))}
+    assert (manifest['summary']['blocked']['pairs'], manifest['summary']['blocked']['reachable']) == (6, 2)
+    assert manifest['summary']['fast']['isolated'] == [] and manifest['summary']['fast']['reachable'] == 6
     with pytest.raises(FileExistsError):
         rt.main(argv)
