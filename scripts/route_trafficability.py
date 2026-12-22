@@ -140,6 +140,32 @@ def edges(cost: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return np.concatenate(a), np.concatenate(b), np.concatenate(g)
 
 
+def local_edges(a, b, g, keep, nodes):
+    """The edges selected by `keep`, with their ends as positions in the sorted node indices `nodes`."""
+    return np.searchsorted(nodes, a[keep]), np.searchsorted(nodes, b[keep]), g[keep]
+
+
+def grounded_factor(ea, eb, eg, size: int, ground: int):
+    """The sparse LU of a connected part's Laplacian with the ground node removed, and the kept-node mask. The
+    grounded Laplacian is SPD, so the pivots stay on the diagonal with a symmetric ordering."""
+    from scipy import sparse
+    from scipy.sparse.linalg import splu
+
+    off = sparse.coo_matrix((eg, (ea, eb)), shape=(size, size))
+    off = (off + off.T).tocsc()
+    laplacian = (sparse.diags(np.asarray(off.sum(axis=0)).ravel()) - off).tocsc()
+    keep = np.ones(size, bool)
+    keep[ground] = False
+    return splu(laplacian[keep][:, keep], permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0.0,
+                options={'SymmetricMode': True}), keep
+
+
+def edge_throughput(ea, eb, eg, v, size: int) -> np.ndarray:
+    """Per node, the sum of the absolute currents on its edges at potentials v (each edge counted at both ends)."""
+    flow = np.abs(eg * (v[ea] - v[eb]))
+    return np.bincount(ea, flow, size) + np.bincount(eb, flow, size)
+
+
 def pairwise_current(cost: np.ndarray, cells: list[tuple[int, int]]):
     """Circuitscape's pairwise mode: 1 A from each point to each other point in its connected part of the
     network, solved by one sparse factorization per part, grounded at its last point. Returns the current
@@ -147,7 +173,6 @@ def pairwise_current(cost: np.ndarray, cells: list[tuple[int, int]]):
     (0 on the diagonal, None between points that are not connected)."""
     from scipy import sparse
     from scipy.sparse.csgraph import connected_components
-    from scipy.sparse.linalg import splu
 
     a, b, g = edges(cost)
     _, part = connected_components(sparse.coo_matrix((g, (a, b)), shape=(cost.size, cost.size)), directed=False)
@@ -160,16 +185,9 @@ def pairwise_current(cost: np.ndarray, cells: list[tuple[int, int]]):
         if len(members) < 2:
             continue
         nodes = np.flatnonzero(part == label)
-        inside = part[a] == label
-        ea, eb, eg = np.searchsorted(nodes, a[inside]), np.searchsorted(nodes, b[inside]), g[inside]
-        off = sparse.coo_matrix((eg, (ea, eb)), shape=(nodes.size, nodes.size))
-        off = (off + off.T).tocsc()
-        laplacian = (sparse.diags(np.asarray(off.sum(axis=0)).ravel()) - off).tocsc()
+        ea, eb, eg = local_edges(a, b, g, part[a] == label, nodes)
         node = {i: int(np.searchsorted(nodes, at[i])) for i in members}
-        keep = np.ones(nodes.size, bool)
-        keep[node[members[-1]]] = False   # the ground
-        factor = splu(laplacian[keep][:, keep], permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0.0,
-                      options={'SymmetricMode': True})   # SPD: diagonal pivots, symmetric ordering
+        factor, keep = grounded_factor(ea, eb, eg, nodes.size, node[members[-1]])   # grounded at the last point
         potential = {}   # 1 A in at the point, out at the ground
         for i in members:
             potential[i] = np.zeros(nodes.size)
@@ -181,8 +199,7 @@ def pairwise_current(cost: np.ndarray, cells: list[tuple[int, int]]):
             for j in members[x + 1:]:
                 v = potential[i] - potential[j]   # superposition: 1 A in at i, out at j
                 resistance[i][j] = resistance[j][i] = float(v[node[i]] - v[node[j]])
-                flow = np.abs(eg * (v[ea] - v[eb]))
-                through = np.bincount(ea, flow, nodes.size) + np.bincount(eb, flow, nodes.size)
+                through = edge_throughput(ea, eb, eg, v, nodes.size)
                 np.add.at(through, [node[i], node[j]], 1.0)   # the injected and the extracted ampere
                 current[nodes] += through / 2   # every ampere through a cell is counted going in and out
     return current.reshape(cost.shape), resistance
@@ -236,13 +253,16 @@ def spread(values: list[float]) -> dict | None:
             if values else None)
 
 
-def write_manifest(args, method: str, summary: dict, files: dict) -> None:
-    inputs = {'run_manifest': args.run / 'MANIFEST.json', 'points': args.points}
+def write_manifest(args, inputs: dict, method: str, summary: dict, files: dict, **extra) -> None:
     write_json(args.out / 'MANIFEST.json', {
         'git_sha': git_sha(), 'argv': sys.argv[1:] if args.argv is None else args.argv,
         'produced_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'inputs': {k: identity(p) for k, p in inputs.items()},
+        'inputs': {k: identity(p) for k, p in inputs.items()}, **extra,
         'method': method, 'summary': summary, 'files': files})
+
+
+def pairwise_manifest(args, method: str, summary: dict, files: dict) -> None:
+    write_manifest(args, {'run_manifest': args.run / 'MANIFEST.json', 'points': args.points}, method, summary, files)
 
 
 def make_points(args) -> int:
@@ -288,7 +308,7 @@ def make_routes(args) -> int:
         minutes = [r['minutes'] for r in routes if r['minutes'] is not None]
         summary[name] = {'pairs': len(routes), 'reachable': len(minutes), 'isolated': isolated(matrix),
                          'minutes': spread(minutes)}
-    write_manifest(args, 'least time, 8-connected (skimage MCP_Geometric); a cell costs 10 m / speed; only Go '
+    pairwise_manifest(args, 'least time, 8-connected (skimage MCP_Geometric); a cell costs 10 m / speed; only Go '
                          'cells can be entered; symmetric', summary, files)
     print(json.dumps(summary, indent=1))
     return 0
@@ -308,7 +328,7 @@ def make_current(args) -> int:
         summary[name] = {'pairs': len(cells) * (len(cells) - 1) // 2, 'reachable': len(values),
                          'isolated': isolated(minutes), 'resistance_minutes': spread(values),
                          'max_current_a': round(float(np.nanmax(current)), 3)}
-    write_manifest(args, "Circuitscape pairwise mode: 8-connected resistors, a cell's resistance its crossing "
+    pairwise_manifest(args, "Circuitscape pairwise mode: 8-connected resistors, a cell's resistance its crossing "
                          "time (10 m / speed), an edge's the mean of its two cells x the step length; only Go cells "
                          'conduct; 1 A per connected pair; current summed over the pairs; sparse LU per connected part',
                    summary, files)
