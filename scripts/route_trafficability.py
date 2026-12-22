@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Least-time routes and circuit-theory current over a trafficability run (scripts/build_trafficability.py).
 
-Three steps; every year and vehicle uses the same points:
+Four steps; routes and current use the same points for every year and vehicle:
 
   points  N points spread evenly along a ring --inset metres inside the area's perimeter, starting
           at its northernmost vertex and going clockwise, each snapped to the cell nearest its own
@@ -18,12 +18,22 @@ Three steps; every year and vehicle uses the same points:
           least time). 1 A flows from each point to each other point it is connected to; the current
           through a cell, summed over the pairs, shows where movement concentrates, and the effective
           resistance is at most the least time, lower where parallel corridors exist.
+  wall    Wall-to-wall connectivity in the manner of Omniscape (McRae et al. 2016; Landau et al. 2021,
+          JOSS 6:2829), without chosen points: a circular window of --radius metres around each
+          --block x --block tile; every passable cell in the window connected to the tile's target
+          (its passable cell nearest the tile centre) injects as many amperes as the tile has passable
+          cells, all drained at the target. The current is summed over the windows, the same is done
+          on a uniform surface over the whole area (the flow potential: geometry alone), and their
+          ratio, the normalized current, is above 1 where movement is channelled and below 1 where it
+          is impeded.
 
 routes writes routes_<vehicle>.geojson (LineStrings in EPSG:3006 with minutes and length) and
 times_<vehicle>.json (the minute matrix: 0 on the diagonal, null where unreachable); current writes
 current_<vehicle>.tif (amperes summed over the pairs, NaN where impassable) and resistance_<vehicle>.json
-(the effective resistance in minutes, laid out like the times). Both write a MANIFEST.json whose summary
-names the points that reach no other point. No step overwrites an output.
+(the effective resistance in minutes, laid out like the times); wall writes wall_current_<vehicle>.tif,
+wall_flow_potential_<vehicle>.tif and wall_normalized_<vehicle>.tif (NaN where impassable). Each writes a
+MANIFEST.json; for routes and current its summary names the points that reach no other point. No step
+overwrites an output.
 """
 from __future__ import annotations
 
@@ -38,7 +48,8 @@ import numpy as np
 
 from imint.inference.lclu import public_identity, write_json
 from imint.sealed_io import file_identity
-from scripts.build_trafficability import CELL_M, GO_OK, area_mask, git_sha, read_area, read_grid, write_tif
+from scripts.build_trafficability import (CELL_M, GO_OK, OUTSIDE, area_mask, git_sha, read_area, read_grid,
+                                         write_tif)
 
 CRS = {'type': 'name', 'properties': {'name': 'urn:ogc:def:crs:EPSG::3006'}}
 
@@ -205,6 +216,72 @@ def pairwise_current(cost: np.ndarray, cells: list[tuple[int, int]]):
     return current.reshape(cost.shape), resistance
 
 
+def block_targets(sources: np.ndarray, block: int) -> list[tuple[tuple[int, int], int]]:
+    """Per block x block tile with a source cell: the target (its source cell nearest the tile centre, the
+    first in row order on a tie) and the tile's number of source cells, its strength."""
+    targets = []
+    for r in range(0, sources.shape[0], block):
+        for c in range(0, sources.shape[1], block):
+            tile = sources[r:r + block, c:c + block]
+            rows, cols = np.nonzero(tile)
+            if rows.size:
+                k = int(np.argmin((rows - (tile.shape[0] - 1) / 2) ** 2 + (cols - (tile.shape[1] - 1) / 2) ** 2))
+                targets.append(((r + int(rows[k]), c + int(cols[k])), rows.size))
+    return targets
+
+
+def window_current(cost: np.ndarray, sources: np.ndarray, target: tuple[int, int], radius: int, strength: int):
+    """One moving window: every source cell within `radius` cells of the target and connected to it injects
+    `strength` A, all drained at the target. Returns the window's (rows, cols) slices and the current through
+    each of its cells (0 outside the target's connected part)."""
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+
+    (r0, c0), (height, width) = target, cost.shape
+    rows = slice(max(0, r0 - radius), min(height, r0 + radius + 1))
+    cols = slice(max(0, c0 - radius), min(width, c0 + radius + 1))
+    y, x = np.ogrid[rows, cols]
+    window = np.where((y - r0) ** 2 + (x - c0) ** 2 <= radius ** 2, cost[rows, cols], np.inf)
+    a, b, g = edges(window)
+    _, part = connected_components(sparse.coo_matrix((g, (a, b)), shape=(window.size, window.size)), directed=False)
+    at = (r0 - rows.start) * window.shape[1] + (c0 - cols.start)
+    nodes = np.flatnonzero(part == part[at])   # the target's part; an impassable cell is a part of its own
+    through = np.zeros(window.size)
+    if nodes.size > 1:
+        ea, eb, eg = local_edges(a, b, g, part[a] == part[at], nodes)
+        ground = int(np.searchsorted(nodes, at))
+        injected = np.where(sources[rows, cols].ravel()[nodes], float(strength), 0.0)
+        injected[ground] = 0.0
+        injected[ground] = -injected.sum()
+        factor, keep = grounded_factor(ea, eb, eg, nodes.size, ground)
+        v = np.zeros(nodes.size)
+        v[keep] = factor.solve(injected[keep])
+        through[nodes] = (edge_throughput(ea, eb, eg, v, nodes.size) + np.abs(injected)) / 2
+    return rows, cols, through.reshape(window.shape)
+
+
+def summed_windows(cost: np.ndarray, sources: np.ndarray, targets, radius: int) -> np.ndarray:
+    total = np.zeros(cost.shape)
+    for target, strength in targets:
+        rows, cols, through = window_current(cost, sources, target, radius, strength)
+        total[rows, cols] += through
+    return total
+
+
+def wall_current(cost: np.ndarray, sources: np.ndarray, targets, radius: int, workers: int = 1) -> np.ndarray:
+    """The current through every cell summed over the targets' windows (NaN where impassable), the windows
+    shared out over `workers` processes."""
+    if workers == 1:
+        total = summed_windows(cost, sources, targets, radius)
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+
+        with ProcessPoolExecutor(workers) as pool:
+            total = sum(pool.map(summed_windows, [cost] * workers, [sources] * workers,
+                                 [targets[k::workers] for k in range(workers)], [radius] * workers))
+    return np.where(np.isfinite(cost), total, np.nan)
+
+
 def vehicles(run: Path) -> list[str]:
     names = sorted(p.name[len('speed_kmh_'):-len('.tif')] for p in run.glob('speed_kmh_*.tif'))
     if not names:
@@ -336,6 +413,39 @@ def make_current(args) -> int:
     return 0
 
 
+def make_wall(args) -> int:
+    ground, grid = read_grid(args.run / 'ground.tif', 255)
+    uniform = np.where(ground != OUTSIDE, 1.0, np.inf)   # the flow potential's surface: the area, no barriers
+    radius = round(args.radius / CELL_M)
+    args.out.mkdir(parents=True)   # never reused or overwritten
+    files, summary = {}, {}
+    for name in vehicles(args.run):
+        cost = vehicle_cost(args.run, name, grid)
+        sources = np.isfinite(cost)
+        targets = block_targets(sources, args.block)
+        current = wall_current(cost, sources, targets, radius, args.workers)
+        flow = wall_current(uniform, sources, targets, radius, args.workers)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            normalized = np.where(sources & (flow > 0), current / flow, np.nan)
+        for kind, array in (('current', current), ('flow_potential', flow), ('normalized', normalized)):
+            path = args.out / f'wall_{kind}_{name}.tif'
+            files[path.name] = write_tif(path, array.astype(np.float32), grid)
+        finite = normalized[np.isfinite(normalized)]
+        summary[name] = {'targets': len(targets), 'sources': int(sources.sum()),
+                         'normalized_percentiles': dict(zip(('p5', 'p50', 'p95'),
+                                                            np.round(np.percentile(finite, [5, 50, 95]), 3).tolist()))}
+    write_manifest(args, {'run_manifest': args.run / 'MANIFEST.json'},
+                   "Omniscape-style moving window on the current step's resistor network: every passable cell a "
+                   'source of strength 1, a target per block (its passable cell nearest the centre) drawing the '
+                   "tile's strength from every connected source in the window; summed over the windows; flow "
+                   'potential the same on a uniform surface over the area; normalized = current / flow potential',
+                   summary, files, parameters={'radius_m': args.radius, 'radius_cells': radius,
+                                               'block_cells': args.block, 'block_m': args.block * CELL_M,
+                                               'workers': args.workers})
+    print(json.dumps(summary, indent=1))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     steps = parser.add_subparsers(dest='step', required=True)
@@ -353,13 +463,22 @@ def main(argv: list[str] | None = None) -> int:
         pairwise.add_argument('--run', type=Path, required=True, help='build_trafficability run')
         pairwise.add_argument('--points', type=Path, required=True)
         pairwise.add_argument('--out', type=Path, required=True, help='new output directory')
+    wall = steps.add_parser('wall', help='wall-to-wall moving-window current, per vehicle')
+    wall.add_argument('--run', type=Path, required=True, help='build_trafficability run')
+    wall.add_argument('--radius', type=float, required=True, help='window radius in metres')
+    wall.add_argument('--block', type=int, required=True, help='target tile side in cells')
+    wall.add_argument('--workers', type=int, default=1, help='processes sharing the windows')
+    wall.add_argument('--out', type=Path, required=True, help='new output directory')
     args = parser.parse_args(argv)
     args.argv = argv
     if args.step == 'points' and args.n < 2:
         parser.error('--n must be at least 2')
     if args.step == 'points' and not all(np.isfinite(v) and v >= 0 for v in (args.inset, args.max_snap)):
         parser.error('--inset and --max-snap must be finite and not negative')
-    return {'points': make_points, 'routes': make_routes, 'current': make_current}[args.step](args)
+    if args.step == 'wall' and not (np.isfinite(args.radius) and args.radius >= CELL_M and args.block >= 1
+                                    and args.workers >= 1):
+        parser.error('--radius must be finite and at least one cell; --block and --workers at least 1')
+    return {'points': make_points, 'routes': make_routes, 'current': make_current, 'wall': make_wall}[args.step](args)
 
 
 if __name__ == '__main__':
