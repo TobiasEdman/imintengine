@@ -310,7 +310,10 @@ def test_parallel_corridors_conduct_better_than_one():
 
 
 def dense_reference(cost, cells):
-    """Effective resistance and summed cell current from the pseudo-inverse of a Laplacian built cell by cell."""
+    """Effective resistance and summed cell current from the minimum-norm solve of a Laplacian built cell by cell.
+
+    lstsq, not pinv: numpy 2.5.5's pinv returns results quantized to about 1e-4 on Linux x86-64, while lstsq
+    gives the same minimum-norm solution to round-off there (CI run 50912186984, test (3.12))."""
     index = {cell: k for k, cell in enumerate(zip(*np.nonzero(np.isfinite(cost))))}
     laplacian = np.zeros((len(index), len(index)))
     links = []
@@ -323,13 +326,12 @@ def dense_reference(cost, cells):
                     laplacian[k, m] -= g
                     laplacian[k, k] += g
                     links.append((k, m, g))
-    plus = np.linalg.pinv(laplacian)
     resistance, through = {}, np.zeros(len(index))
     for x, i in enumerate(cells):
         for j in cells[x + 1:]:
             injected = np.zeros(len(index))
             injected[index[i]], injected[index[j]] = 1, -1
-            v = plus @ injected
+            v = np.linalg.lstsq(laplacian, injected, rcond=None)[0]
             resistance[i, j] = v[index[i]] - v[index[j]]
             pair = np.abs(injected)
             for k, m, g in links:   # each link twice, once from each end
