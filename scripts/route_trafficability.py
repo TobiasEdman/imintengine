@@ -430,10 +430,11 @@ def make_wall(args) -> int:
         for kind, array in (('current', current), ('flow_potential', flow), ('normalized', normalized)):
             path = args.out / f'wall_{kind}_{name}.tif'
             files[path.name] = write_tif(path, array.astype(np.float32), grid)
-        finite = normalized[np.isfinite(normalized)]
+        finite = normalized[np.isfinite(normalized)]   # empty for a vehicle with no passable cell
         summary[name] = {'targets': len(targets), 'sources': int(sources.sum()),
                          'normalized_percentiles': dict(zip(('p5', 'p50', 'p95'),
-                                                            np.round(np.percentile(finite, [5, 50, 95]), 3).tolist()))}
+                                                            np.round(np.percentile(finite, [5, 50, 95]), 3).tolist()))
+                         if finite.size else None}
     write_manifest(args, {'run_manifest': args.run / 'MANIFEST.json'},
                    "Omniscape-style moving window on the current step's resistor network: every passable cell a "
                    'source of strength 1, a target per block (its passable cell nearest the centre) drawing the '

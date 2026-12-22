@@ -556,3 +556,16 @@ def test_the_flow_potential_stays_inside_the_area(tmp_path):
     assert rt.main(['wall', '--run', str(directory), '--radius', '120', '--block', '5', '--out', str(out)]) == 0
     flow = read_tif(out / 'wall_flow_potential_v.tif')
     assert np.isnan(flow[:, 30:]).all() and np.isfinite(flow[:, :30]).all()
+
+
+def test_a_vehicle_with_no_passable_cell_gets_empty_maps(tmp_path):
+    run = make_run(tmp_path / 'run', {'stuck': np.full(SHAPE, tr.NO_GO, np.uint8), 'v': go_everywhere()})
+    out = tmp_path / 'wall'
+    assert rt.main(['wall', '--run', str(run), '--radius', '100', '--block', '5', '--workers', '2',
+                    '--out', str(out)]) == 0
+    summary = json.loads((out / 'MANIFEST.json').read_text())['summary']
+    assert summary['stuck'] == {'targets': 0, 'sources': 0, 'normalized_percentiles': None}
+    assert np.isnan(read_tif(out / 'wall_current_stuck.tif')).all()
+    assert np.isnan(read_tif(out / 'wall_normalized_stuck.tif')).all()
+    assert not read_tif(out / 'wall_flow_potential_stuck.tif').any()   # the uniform surface conducts, but no window
+    assert summary['v']['normalized_percentiles'] == {'p5': 1.0, 'p50': 1.0, 'p95': 1.0}
