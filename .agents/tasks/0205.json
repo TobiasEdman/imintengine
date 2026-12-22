@@ -2,12 +2,13 @@
   "id": "0205",
   "subject": "Trafficability: circuit-theory current between the route points",
   "description": "Tobias 2026-12-21: implement circuit theory (Circuitscape, McRae et al. 2008) on the trafficability layer; mode chosen: pairwise now, wall-to-wall (Omniscape) later as a separate task. Adds a current step to scripts/route_trafficability.py: the passable cells as a resistor network (8-connected, a cell's resistance is its crossing time, an edge's the mean of its two cells times the step length, the same edge cost as the least-time routes), solved with a sparse direct factorization per connected component; per vehicle a cumulative current map over every pair of points and an effective-resistance matrix, null where points are not connected. Not in scope: wall-to-wall connectivity, the page itself (local, never published), any data or output.",
-  "status": "claimed",
+  "status": "completed",
   "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
   "branch": "agent/te/claude/kvarn-current",
   "created_at": "2026-12-21T21:33:36Z",
-  "updated_at": "2026-12-21T21:34:00Z",
+  "updated_at": "2026-12-22T08:06:38Z",
   "claimed_by": "te-claude",
   "runtime": "claude",
-  "claimed_at": "2026-12-21T21:34:00Z"
+  "claimed_at": "2026-12-21T21:34:00Z",
+  "completed_at": "2026-12-22T08:06:38Z"
 }

@@ -407,3 +407,165 @@ def test_end_to_end_points_then_current(run, tmp_path):
     assert manifest['summary']['fast']['isolated'] == [] and manifest['summary']['fast']['reachable'] == 6
     with pytest.raises(FileExistsError):
         rt.main(argv)
+
+
+def dense_wall(cost, sources, block, radius):
+    """The wall step's summed current from one dense solve per tile, written without the code under test."""
+    height, width = cost.shape
+    total = np.zeros(cost.shape)
+    for r in range(0, height, block):
+        for c in range(0, width, block):
+            bottom, right = min(r + block, height), min(c + block, width)
+            cells = [(i, j) for i in range(r, bottom) for j in range(c, right) if sources[i, j]]
+            if not cells:
+                continue
+            centre = ((r + bottom - 1) / 2, (c + right - 1) / 2)
+            target = min(cells, key=lambda q: (q[0] - centre[0]) ** 2 + (q[1] - centre[1]) ** 2)
+            inside = lambda q: (0 <= q[0] < height and 0 <= q[1] < width and np.isfinite(cost[q])
+                                and (q[0] - target[0]) ** 2 + (q[1] - target[1]) ** 2 <= radius ** 2)
+            part, stack = {target}, [target]
+            while stack:   # the target's connected part, 8-neighbours
+                i, j = stack.pop()
+                for q in ((i + di, j + dj) for di in (-1, 0, 1) for dj in (-1, 0, 1)):
+                    if q not in part and inside(q):
+                        part.add(q)
+                        stack.append(q)
+            order = sorted(part)
+            index = {q: k for k, q in enumerate(order)}
+            laplacian, links = np.zeros((len(order), len(order))), []
+            for (i, j), k in index.items():
+                for q in ((i + di, j + dj) for di in (-1, 0, 1) for dj in (-1, 0, 1) if (di, dj) != (0, 0)):
+                    if q in index:
+                        g = 1 / ((cost[i, j] + cost[q]) / 2 * np.hypot(q[0] - i, q[1] - j))
+                        laplacian[k, index[q]] -= g
+                        laplacian[k, k] += g
+                        links.append((k, index[q], g))
+            injected = np.array([len(cells) if sources[q] and q != target else 0.0 for q in order])
+            injected[index[target]] = -injected.sum()
+            v = np.linalg.lstsq(laplacian, injected, rcond=None)[0]
+            through = np.abs(injected)
+            for k, m, g in links:   # each link twice, once from each end
+                through[k] += abs(g * (v[k] - v[m]))
+            for q, k in index.items():
+                total[q] += through[k] / 2
+    return np.where(np.isfinite(cost), total, np.nan)
+
+
+@pytest.mark.parametrize('block, radius', [(1, 20), (3, 2), (4, 3)])
+def test_the_wall_step_matches_a_dense_reference(block, radius):
+    cost = np.random.default_rng(11).uniform(1, 5, (7, 8))
+    for hole in ((1, 1), (2, 5), (5, 2), (4, 6), (6, 0)):
+        cost[hole] = np.inf
+    sources = np.isfinite(cost)
+    sources[3, 3] = False   # a passable cell that is no source
+    current = rt.wall_current(cost, sources, rt.block_targets(sources, block), radius)
+    assert np.allclose(current, dense_wall(cost, sources, block, radius), rtol=1e-9, equal_nan=True)
+
+
+def test_one_window_conserves_current():
+    """Every source of a strip drains through the cells between it and the target."""
+    cost = strip([1.0, 2.0, 1.0, 3.0, 1.0])
+    rows, cols, through = rt.window_current(cost, np.isfinite(cost), (1, 0), 10, 2)
+    assert (rows, cols) == (slice(0, 3), slice(0, 5))
+    assert through[1].tolist() == pytest.approx([8.0, 8.0, 6.0, 4.0, 2.0]) and not through[[0, 2]].any()
+
+
+def test_the_radius_limits_the_window():
+    cost = strip([1.0] * 11)
+    rows, cols, through = rt.window_current(cost, np.isfinite(cost), (1, 5), 3, 1)
+    assert (cols.start, cols.stop) == (2, 9) and through[1].tolist() == pytest.approx([1, 2, 3, 6, 3, 2, 1])
+
+
+def test_targets_are_the_source_cells_nearest_each_tile_centre():
+    sources = np.ones((4, 5), bool)
+    sources[1, 1] = False   # the first tile's centre
+    sources[3, 3:] = False   # an empty tile
+    assert rt.block_targets(sources, 3) == [((0, 1), 8), ((1, 3), 6), ((3, 1), 3)]
+
+
+def test_without_barriers_the_normalized_current_is_one():
+    """Current depends on resistances only through their ratios, so a uniform surface is its own flow potential."""
+    sources = np.ones((9, 9), bool)
+    targets = rt.block_targets(sources, 3)
+    current = rt.wall_current(np.full((9, 9), 2.5), sources, targets, 4)
+    assert np.allclose(current / rt.wall_current(np.ones((9, 9)), sources, targets, 4), 1.0, rtol=1e-12)
+
+
+def test_a_wall_with_a_gap_channels_and_impedes():
+    cost = np.ones((9, 9))
+    cost[:8, 4] = np.inf   # a wall with one gap, in the bottom row
+    sources = np.isfinite(cost)
+    targets = rt.block_targets(sources, 3)
+    normalized = rt.wall_current(cost, sources, targets, 6) / rt.wall_current(np.ones((9, 9)), sources, targets, 6)
+    assert np.isnan(normalized[:8, 4]).all() and normalized[8, 4] > 1 and np.nanmin(normalized) < 1
+
+
+def test_the_windows_shared_out_over_processes_give_the_same_sum():
+    cost = np.random.default_rng(5).uniform(1, 5, (12, 12))
+    cost[4:8, 6] = np.inf
+    sources = np.isfinite(cost)
+    targets = rt.block_targets(sources, 3)
+    assert np.allclose(rt.wall_current(cost, sources, targets, 5, workers=2),
+                       rt.wall_current(cost, sources, targets, 5), rtol=1e-12, equal_nan=True)
+
+
+def read_tif(path):
+    with rasterio.open(path) as src:
+        return src.read(1)
+
+
+def test_end_to_end_wall(run, tmp_path):
+    out = tmp_path / 'wall'
+    argv = ['wall', '--run', str(run), '--radius', '100', '--block', '5', '--out', str(out)]
+    for bad in (['--radius', '5'], ['--radius', 'inf'], ['--block', '0'], ['--workers', '0']):
+        with pytest.raises(SystemExit):
+            rt.main(argv[:-2] + bad + ['--out', str(out)])
+    assert not out.exists()
+    assert rt.main(argv) == 0
+    manifest = json.loads((out / 'MANIFEST.json').read_text())
+    assert manifest['inputs'] == {'run_manifest': file_id(run / 'MANIFEST.json')} and manifest['argv'] == argv
+    assert manifest['parameters'] == {'radius_m': 100.0, 'radius_cells': 10, 'block_cells': 5, 'block_m': 50.0,
+                                      'workers': 1}
+    assert set(manifest['files']) == {f'wall_{kind}_{name}.tif' for kind in ('current', 'flow_potential', 'normalized')
+                                      for name in ('fast', 'blocked')}
+    current, flow, blocked, fast = (read_tif(out / f'wall_{kind}_{name}.tif') for kind, name in (
+        ('current', 'blocked'), ('flow_potential', 'blocked'), ('normalized', 'blocked'), ('normalized', 'fast')))
+    assert np.isnan(blocked[:, 20]).all() and np.isfinite(np.delete(blocked, 20, axis=1)).all()
+    assert np.isfinite(flow).all()   # the flow potential crosses the wall
+    assert np.allclose(blocked, current / flow, rtol=1e-5, equal_nan=True)
+    assert np.nanmin(blocked) < 1 < np.nanmax(blocked)   # impeded and channelled cells beside the wall
+    assert np.allclose(fast, 1.0, rtol=1e-5)   # no barriers: the fast vehicle's surface is uniform
+    assert manifest['summary']['fast']['targets'] == 64 and manifest['summary']['blocked']['sources'] == 40 * 39
+    with pytest.raises(FileExistsError):
+        rt.main(argv)
+
+
+def test_the_flow_potential_stays_inside_the_area(tmp_path):
+    """Cells outside the run's area carry no current in either surface."""
+    directory = tmp_path / 'run'
+    directory.mkdir()
+    ground = np.zeros(SHAPE, np.uint8)
+    ground[:, 30:] = tr.OUTSIDE
+    write(directory / 'ground.tif', ground, 255)
+    go = np.where(ground == tr.OUTSIDE, tr.OUTSIDE, tr.GO_OK).astype(np.uint8)
+    go[5:35, 15] = tr.NO_GO
+    write(directory / 'speed_kmh_v.tif', np.where(go == tr.GO_OK, 36.0, np.nan).astype(np.float32), np.nan)
+    write(directory / 'go_v.tif', go, 255)
+    (directory / 'MANIFEST.json').write_text('{}')
+    out = tmp_path / 'wall'
+    assert rt.main(['wall', '--run', str(directory), '--radius', '120', '--block', '5', '--out', str(out)]) == 0
+    flow = read_tif(out / 'wall_flow_potential_v.tif')
+    assert np.isnan(flow[:, 30:]).all() and np.isfinite(flow[:, :30]).all()
+
+
+def test_a_vehicle_with_no_passable_cell_gets_empty_maps(tmp_path):
+    run = make_run(tmp_path / 'run', {'stuck': np.full(SHAPE, tr.NO_GO, np.uint8), 'v': go_everywhere()})
+    out = tmp_path / 'wall'
+    assert rt.main(['wall', '--run', str(run), '--radius', '100', '--block', '5', '--workers', '2',
+                    '--out', str(out)]) == 0
+    summary = json.loads((out / 'MANIFEST.json').read_text())['summary']
+    assert summary['stuck'] == {'targets': 0, 'sources': 0, 'normalized_percentiles': None}
+    assert np.isnan(read_tif(out / 'wall_current_stuck.tif')).all()
+    assert np.isnan(read_tif(out / 'wall_normalized_stuck.tif')).all()
+    assert not read_tif(out / 'wall_flow_potential_stuck.tif').any()   # the uniform surface conducts, but no window
+    assert summary['v']['normalized_percentiles'] == {'p5': 1.0, 'p50': 1.0, 'p95': 1.0}
