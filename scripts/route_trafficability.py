@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Least-time routes over a trafficability run (scripts/build_trafficability.py).
+"""Least-time routes and circuit-theory current over a trafficability run (scripts/build_trafficability.py).
 
-Two steps, so every year and vehicle uses the same points:
+Three steps; every year and vehicle uses the same points:
 
   points  N points spread evenly along a ring --inset metres inside the area's perimeter, starting
           at its northernmost vertex and going clockwise, each snapped to the cell nearest its own
@@ -12,10 +12,18 @@ Two steps, so every year and vehicle uses the same points:
           cells (scikit-image MCP_Geometric), each costing the time to cross it at the run's speed.
           A cell that is not Go (No-Go, water, deep peat, developed land, no data) cannot be
           entered, so a pair can be unreachable. The cost is symmetric: A to B equals B to A.
+  current Circuitscape's pairwise mode (McRae et al. 2008, Ecology 89:2712) on the same network: the
+          passable cells as resistors, a cell's resistance its crossing time, an edge's the mean of its
+          two cells times the step length (the routes' edge cost, so one corridor's resistance is its
+          least time). 1 A flows from each point to each other point it is connected to; the current
+          through a cell, summed over the pairs, shows where movement concentrates, and the effective
+          resistance is at most the least time, lower where parallel corridors exist.
 
-routes writes routes_<vehicle>.geojson (LineStrings in EPSG:3006 with minutes and length),
-times_<vehicle>.json (the minute matrix: 0 on the diagonal, null where unreachable) and MANIFEST.json,
-whose summary names the points that reach no other point. Neither step overwrites an output.
+routes writes routes_<vehicle>.geojson (LineStrings in EPSG:3006 with minutes and length) and
+times_<vehicle>.json (the minute matrix: 0 on the diagonal, null where unreachable); current writes
+current_<vehicle>.tif (amperes summed over the pairs, NaN where impassable) and resistance_<vehicle>.json
+(the effective resistance in minutes, laid out like the times). Both write a MANIFEST.json whose summary
+names the points that reach no other point. No step overwrites an output.
 """
 from __future__ import annotations
 
@@ -30,7 +38,7 @@ import numpy as np
 
 from imint.inference.lclu import public_identity, write_json
 from imint.sealed_io import file_identity
-from scripts.build_trafficability import CELL_M, GO_OK, area_mask, git_sha, read_area, read_grid
+from scripts.build_trafficability import CELL_M, GO_OK, area_mask, git_sha, read_area, read_grid, write_tif
 
 CRS = {'type': 'name', 'properties': {'name': 'urn:ogc:def:crs:EPSG::3006'}}
 
@@ -111,6 +119,75 @@ def least_time_routes(cost: np.ndarray, cells: list[tuple[int, int]], transform)
     return routes
 
 
+# The four neighbour directions that cover every 8-connected pair once: east, south, south-east, south-west.
+STEPS = ((0, 1, 1.0), (1, 0, 1.0), (1, 1, np.sqrt(2)), (1, -1, np.sqrt(2)))
+
+
+def edges(cost: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Every 8-connected pair of passable cells, as flat cell indices (a, b), and its conductance: 1 / (the
+    mean of the two crossing times x the step in cells). That is Circuitscape's average-resistance scheme and
+    the edge cost MCP_Geometric gives the routes."""
+    height, width = cost.shape
+    flat = np.arange(cost.size).reshape(cost.shape)
+    a, b, g = [], [], []
+    for dr, dc, step in STEPS:
+        here = (slice(0, height - dr), slice(max(0, -dc), width - max(0, dc)))
+        there = (slice(dr, height), slice(max(0, dc), width - max(0, -dc)))
+        both = np.isfinite(cost[here]) & np.isfinite(cost[there])
+        a.append(flat[here][both])
+        b.append(flat[there][both])
+        g.append(2 / ((cost[here][both] + cost[there][both]) * step))
+    return np.concatenate(a), np.concatenate(b), np.concatenate(g)
+
+
+def pairwise_current(cost: np.ndarray, cells: list[tuple[int, int]]):
+    """Circuitscape's pairwise mode: 1 A from each point to each other point in its connected part of the
+    network, solved by one sparse factorization per part, grounded at its last point. Returns the current
+    through every cell summed over the pairs (NaN where impassable) and the effective resistance in seconds
+    (0 on the diagonal, None between points that are not connected)."""
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.linalg import splu
+
+    a, b, g = edges(cost)
+    _, part = connected_components(sparse.coo_matrix((g, (a, b)), shape=(cost.size, cost.size)), directed=False)
+    at = [row * cost.shape[1] + col for row, col in cells]
+    n = len(cells)
+    resistance = [[0.0 if i == j else None for j in range(n)] for i in range(n)]
+    current = np.where(np.isfinite(cost), 0.0, np.nan).ravel()
+    for label in {part[x] for x in at}:
+        members = [i for i in range(n) if part[at[i]] == label and np.isfinite(cost.flat[at[i]])]
+        if len(members) < 2:
+            continue
+        nodes = np.flatnonzero(part == label)
+        inside = part[a] == label
+        ea, eb, eg = np.searchsorted(nodes, a[inside]), np.searchsorted(nodes, b[inside]), g[inside]
+        off = sparse.coo_matrix((eg, (ea, eb)), shape=(nodes.size, nodes.size))
+        off = (off + off.T).tocsc()
+        laplacian = (sparse.diags(np.asarray(off.sum(axis=0)).ravel()) - off).tocsc()
+        node = {i: int(np.searchsorted(nodes, at[i])) for i in members}
+        keep = np.ones(nodes.size, bool)
+        keep[node[members[-1]]] = False   # the ground
+        factor = splu(laplacian[keep][:, keep], permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0.0,
+                      options={'SymmetricMode': True})   # SPD: diagonal pivots, symmetric ordering
+        potential = {}   # 1 A in at the point, out at the ground
+        for i in members:
+            potential[i] = np.zeros(nodes.size)
+            if keep[node[i]]:
+                injected = np.zeros(nodes.size)
+                injected[node[i]] = 1.0
+                potential[i][keep] = factor.solve(injected[keep])
+        for x, i in enumerate(members):
+            for j in members[x + 1:]:
+                v = potential[i] - potential[j]   # superposition: 1 A in at i, out at j
+                resistance[i][j] = resistance[j][i] = float(v[node[i]] - v[node[j]])
+                flow = np.abs(eg * (v[ea] - v[eb]))
+                through = np.bincount(ea, flow, nodes.size) + np.bincount(eb, flow, nodes.size)
+                np.add.at(through, [node[i], node[j]], 1.0)   # the injected and the extracted ampere
+                current[nodes] += through / 2   # every ampere through a cell is counted going in and out
+    return current.reshape(cost.shape), resistance
+
+
 def vehicles(run: Path) -> list[str]:
     names = sorted(p.name[len('speed_kmh_'):-len('.tif')] for p in run.glob('speed_kmh_*.tif'))
     if not names:
@@ -120,6 +197,52 @@ def vehicles(run: Path) -> list[str]:
 
 def identity(path: Path) -> dict:
     return {'path': str(path), **public_identity(file_identity(path))}
+
+
+def load_points(path: Path, grid: dict) -> list[tuple[int, int]]:
+    """The cells of a points file from the points step: EPSG:3006, ids 1..n, every point on the grid."""
+    collection = json.loads(path.read_text())
+    if collection.get('crs') != CRS:
+        raise ValueError(f'{path}: expected EPSG:3006 points, got {collection.get("crs")}')
+    points = collection['features']
+    if [f['properties']['id'] for f in points] != list(range(1, len(points) + 1)):
+        raise ValueError(f'{path}: point ids must run 1..n')
+    return [grid_cell(grid['transform'], grid['shape'], k, *f['geometry']['coordinates'])
+            for k, f in enumerate(points, 1)]
+
+
+def pairwise_inputs(args) -> tuple[dict, list[tuple[int, int]]]:
+    """The run's grid and the points' cells; creates the output directory, which is never reused or overwritten."""
+    _, grid = read_grid(args.run / 'ground.tif', 255)
+    cells = load_points(args.points, grid)
+    args.out.mkdir(parents=True)
+    return grid, cells
+
+
+def vehicle_cost(run: Path, name: str, grid: dict) -> np.ndarray:
+    """A vehicle's crossing seconds per cell (crossing_seconds), its rasters checked against the run's grid."""
+    speed, _ = read_grid(run / f'speed_kmh_{name}.tif', np.nan, grid)
+    go, _ = read_grid(run / f'go_{name}.tif', 255, grid)
+    return crossing_seconds(speed, go)
+
+
+def isolated(matrix: list[list[float | None]]) -> list[int]:
+    """The points (1-based) that reach no other point."""
+    return [k + 1 for k, row in enumerate(matrix) if all(v is None for j, v in enumerate(row) if j != k)]
+
+
+def spread(values: list[float]) -> dict | None:
+    return ({'min': min(values), 'median': round(float(np.median(values)), 2), 'max': max(values)}
+            if values else None)
+
+
+def write_manifest(args, method: str, summary: dict, files: dict) -> None:
+    inputs = {'run_manifest': args.run / 'MANIFEST.json', 'points': args.points}
+    write_json(args.out / 'MANIFEST.json', {
+        'git_sha': git_sha(), 'argv': sys.argv[1:] if args.argv is None else args.argv,
+        'produced_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'inputs': {k: identity(p) for k, p in inputs.items()},
+        'method': method, 'summary': summary, 'files': files})
 
 
 def make_points(args) -> int:
@@ -146,21 +269,10 @@ def make_points(args) -> int:
 
 
 def make_routes(args) -> int:
-    _, grid = read_grid(args.run / 'ground.tif', 255)
-    collection = json.loads(args.points.read_text())
-    if collection.get('crs') != CRS:
-        raise ValueError(f'{args.points}: expected EPSG:3006 points, got {collection.get("crs")}')
-    points = collection['features']
-    if [f['properties']['id'] for f in points] != list(range(1, len(points) + 1)):
-        raise ValueError(f'{args.points}: point ids must run 1..n')
-    cells = [grid_cell(grid['transform'], grid['shape'], k, *f['geometry']['coordinates'])
-             for k, f in enumerate(points, 1)]
-    args.out.mkdir(parents=True)   # never reused or overwritten
+    grid, cells = pairwise_inputs(args)
     files, summary = {}, {}
     for name in vehicles(args.run):
-        speed, _ = read_grid(args.run / f'speed_kmh_{name}.tif', np.nan, grid)
-        go, _ = read_grid(args.run / f'go_{name}.tif', 255, grid)
-        routes = least_time_routes(crossing_seconds(speed, go), cells, grid['transform'])
+        routes = least_time_routes(vehicle_cost(args.run, name, grid), cells, grid['transform'])
         n = len(cells)
         matrix = [[0.0 if i == j else None for j in range(n)] for i in range(n)]
         for r in routes:
@@ -174,18 +286,32 @@ def make_routes(args) -> int:
             write_json(path, value)
             files[path.name] = public_identity(file_identity(path))
         minutes = [r['minutes'] for r in routes if r['minutes'] is not None]
-        summary[name] = {'pairs': len(routes), 'reachable': len(minutes),
-                         'isolated': [k + 1 for k, row in enumerate(matrix)
-                                      if all(v is None for j, v in enumerate(row) if j != k)],
-                         'minutes': ({'min': min(minutes), 'median': round(float(np.median(minutes)), 2),
-                                      'max': max(minutes)} if minutes else None)}
-    inputs = {'run_manifest': args.run / 'MANIFEST.json', 'points': args.points}
-    write_json(args.out / 'MANIFEST.json', {
-        'git_sha': git_sha(), 'argv': sys.argv[1:] if args.argv is None else args.argv,
-        'produced_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'inputs': {k: identity(p) for k, p in inputs.items()},
-        'method': 'least time, 8-connected (skimage MCP_Geometric); a cell costs 10 m / speed; only Go cells '
-                  'can be entered; symmetric', 'summary': summary, 'files': files})
+        summary[name] = {'pairs': len(routes), 'reachable': len(minutes), 'isolated': isolated(matrix),
+                         'minutes': spread(minutes)}
+    write_manifest(args, 'least time, 8-connected (skimage MCP_Geometric); a cell costs 10 m / speed; only Go '
+                         'cells can be entered; symmetric', summary, files)
+    print(json.dumps(summary, indent=1))
+    return 0
+
+
+def make_current(args) -> int:
+    grid, cells = pairwise_inputs(args)
+    files, summary = {}, {}
+    for name in vehicles(args.run):
+        current, seconds = pairwise_current(vehicle_cost(args.run, name, grid), cells)
+        minutes = [[None if v is None else round(v / 60, 2) for v in row] for row in seconds]
+        files[f'current_{name}.tif'] = write_tif(args.out / f'current_{name}.tif', current.astype(np.float32), grid)
+        path = args.out / f'resistance_{name}.json'
+        write_json(path, {'points': list(range(1, len(cells) + 1)), 'minutes': minutes})
+        files[path.name] = public_identity(file_identity(path))
+        values = [v for i, row in enumerate(minutes) for v in row[i + 1:] if v is not None]
+        summary[name] = {'pairs': len(cells) * (len(cells) - 1) // 2, 'reachable': len(values),
+                         'isolated': isolated(minutes), 'resistance_minutes': spread(values),
+                         'max_current_a': round(float(np.nanmax(current)), 3)}
+    write_manifest(args, "Circuitscape pairwise mode: 8-connected resistors, a cell's resistance its crossing "
+                         "time (10 m / speed), an edge's the mean of its two cells x the step length; only Go cells "
+                         'conduct; 1 A per connected pair; current summed over the pairs; sparse LU per connected part',
+                   summary, files)
     print(json.dumps(summary, indent=1))
     return 0
 
@@ -201,17 +327,19 @@ def main(argv: list[str] | None = None) -> int:
     points.add_argument('--max-snap', type=float, default=300.0,
                         help='metres from a ring point to its snapped cell centre')
     points.add_argument('--out', type=Path, required=True, help='new points GeoJSON')
-    routes = steps.add_parser('routes', help='least-time routes between every pair of points, per vehicle')
-    routes.add_argument('--run', type=Path, required=True, help='build_trafficability run')
-    routes.add_argument('--points', type=Path, required=True)
-    routes.add_argument('--out', type=Path, required=True, help='new output directory')
+    for step, text in (('routes', 'least-time routes between every pair of points, per vehicle'),
+                       ('current', 'circuit-theory current between every pair of points, per vehicle')):
+        pairwise = steps.add_parser(step, help=text)
+        pairwise.add_argument('--run', type=Path, required=True, help='build_trafficability run')
+        pairwise.add_argument('--points', type=Path, required=True)
+        pairwise.add_argument('--out', type=Path, required=True, help='new output directory')
     args = parser.parse_args(argv)
     args.argv = argv
     if args.step == 'points' and args.n < 2:
         parser.error('--n must be at least 2')
     if args.step == 'points' and not all(np.isfinite(v) and v >= 0 for v in (args.inset, args.max_snap)):
         parser.error('--inset and --max-snap must be finite and not negative')
-    return make_points(args) if args.step == 'points' else make_routes(args)
+    return {'points': make_points, 'routes': make_routes, 'current': make_current}[args.step](args)
 
 
 if __name__ == '__main__':
