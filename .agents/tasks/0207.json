@@ -1,0 +1,10 @@
+{
+  "id": "0207",
+  "subject": "Trafficability inputs from Sentinel-1/2 where laser and soil maps are missing",
+  "description": "Tobias 2026-12-23: plan, as its own task, how to build the trafficability layer where the 1 m laser DTM and SGU soil maps (and SLU/SKS layers) are missing, from Sentinel-1/2. Plan: docs/plans/satellite_trafficability.md. Small heads on TESSERA embeddings (plus Copernicus GLO-30 and optional S1 composites) predict the rule engine's inputs (slope p90, ground class, wetness, stem spacing and diameter), trained on Swedish national layers with the test area held out; build_trafficability keeps its FOI rules; end-to-end comparison against the national-input layer on the held-out area, with a success criterion fixed in advance by Tobias. Not in scope: field validation, new vehicles, other sensors, running outside Sweden.",
+  "status": "pending",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/sat-trafficability-plan",
+  "created_at": "2026-12-23T11:24:14Z",
+  "updated_at": "2026-12-23T11:24:14Z"
+}
