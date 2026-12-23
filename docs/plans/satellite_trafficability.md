@@ -13,7 +13,7 @@ Satellite models predict each input of the rule engine, and the FOI tables then 
 | Slope, p90 of 2.5 m Horn per 10 m cell (LM 1 m) | Copernicus GLO-30 (`imint/training/copernicus_dem.py`) plus a regression of the 1 m p90 slope from GLO-30 slope, relief and S1/S2 texture | Moderate: 30 m smooths steep ground, so without the correction it errs toward Go |
 | Ground type (SGU soil + markfukt rule) | Classification into the engine's soil codes (see the contract below) | Good for peat and wetland; weak for clay, till and sand under forest |
 | Wetness (SLU markfukt index) | Regression from seasonal S1 backscatter (`imint/training/pc_s1_rtc.py`, PC RTC season composites) plus DEM wetness indices | Good for surface and seasonal wetness; not the same quantity as SLU's index |
-| Stem spacing, diameter (SKS) | Regression | Height good; spacing and diameter weaker |
+| Stem spacing, diameter (SKS) | Regression | Weak to moderate: Sentinel-1/2 see canopy cover and height better than stem spacing or diameter, which the national data derive from basal area |
 
 **Soil and wetness contract.** The predicted inputs enter the engine at the same points as the national ones, so `ground_type()` in `build_trafficability.py` still decides firm, dry or wet fine, organic, water and developed:
 - **Soil head → `--soil-raster`.** This is a new input, mutually exclusive with `--soil` (the SGU file). It is a raster on the run's grid holding the engine's internal soil codes: 1 firm, 2 fine, 3 deep organic, 5 thin organic on firm, 6 thin organic on fine. Code 0 (no soil) marks a land cell where the head abstains or the embeddings are missing; the engine turns it into ground class 6, not assessed. The head never predicts water or developed land.
