@@ -3,7 +3,7 @@
 **Status:** PROPOSED (task 0207) · **Created:** 2026-12-23
 
 ## Why
-`scripts/build_trafficability.py` needs four national layers: Lantmäteriet's 1 m DTM (slope), SGU's soil map (ground type), SLU's soil-moisture map (wetness) and Skogsstyrelsen's forest data (stem spacing and diameter for the corridor rule). Outside Sweden, or wherever one of them is missing, the layer cannot be built. Sentinel-1/2 and a global DEM cover everywhere.
+`scripts/build_trafficability.py` needs four national layers: Lantmäteriet's 1 m DTM (slope), SGU's soil map (ground type), SLU's soil-moisture map (wetness) and Skogsstyrelsen's forest data (stem spacing and diameter for the corridor rule). Outside Sweden, or wherever one of them is missing, the layer cannot be built. Sentinel-1/2 and a global DEM cover everywhere. **This plan develops and validates the substitute inside Sweden only**: the national layers are withheld from the satellite version, so its result can be measured against them. Using it where the national layers are truly absent is a later step, which needs its own validation (see Not in scope).
 
 ## Approach: predict the inputs, keep the rules
 Satellite models predict each input of the rule engine, and the FOI tables then compute speed and Go/No-Go as they do today. The rules stay traceable, and every input gets its own error and uncertainty. A model that learns speed or Go/No-Go directly would only learn to imitate our rule layer.
@@ -11,28 +11,25 @@ Satellite models predict each input of the rule engine, and the FOI tables then 
 | Input today | Satellite substitute | Expected quality |
 |---|---|---|
 | Slope, p90 of 2.5 m Horn per 10 m cell (LM 1 m) | Copernicus GLO-30 (`imint/training/copernicus_dem.py`) plus a regression of the 1 m p90 slope from GLO-30 slope, relief and S1/S2 texture | Moderate: 30 m smooths steep ground, so without the correction it errs toward Go |
-| Ground type (SGU soil + markfukt rule) | Classification into the rule's soil classes (see the contract below) | Good for peat and wetland; weak for clay, till and sand under forest |
+| Ground type (SGU soil + markfukt rule) | Classification into the engine's soil codes (see the contract below) | Good for peat and wetland; weak for clay, till and sand under forest |
 | Wetness (SLU markfukt index) | Regression from seasonal S1 backscatter (`imint/training/pc_s1_rtc.py`, PC RTC season composites) plus DEM wetness indices | Good for surface and seasonal wetness; not the same quantity as SLU's index |
 | Stem spacing, diameter (SKS) | Regression | Height good; spacing and diameter weaker |
 
-**Ground-type contract.** The predicted ground raster must use the engine's full legend (`build_trafficability.py`, MANIFEST `legends.ground`), not only the soil classes:
-- **Soil classes, predicted by the head inside land cells:** 0 firm, 1 dry fine, 2 wet fine, 3 deep organic, 7 thin organic on firm, 8 thin organic on fine.
-- **4 water and 5 developed:** these come from the land-cover map, as they do today (water from land cover only). The head never predicts them, and they override any soil prediction.
-- **6 no data:** a land cell where the soil head abstains (its uncertainty exceeds the threshold chosen in step 4) or its embeddings are missing. The engine leaves the cell not assessed, as it does for class 6 today, instead of silently treating it as firm or fine.
+**Soil and wetness contract.** The predicted inputs enter the engine at the same points as the national ones, so `ground_type()` in `build_trafficability.py` still decides firm, dry or wet fine, organic, water and developed:
+- **Soil head → `--soil-raster`.** This is a new input, mutually exclusive with `--soil` (the SGU file). It is a raster on the run's grid holding the engine's internal soil codes: 1 firm, 2 fine, 3 deep organic, 5 thin organic on firm, 6 thin organic on fine. Code 0 (no soil) marks a land cell where the head abstains or the embeddings are missing; the engine turns it into ground class 6, not assessed. The head never predicts water or developed land.
+- **Wetness head → `--markfukt`.** It writes an index raster in SLU's format, and the engine's existing rule makes fine soil wet where the index is at least the configured threshold, where it is missing (0), or where the land cover is wetland. The dry or wet split of fine soil therefore comes from the predicted wetness, exactly as it comes from SLU's map today.
+- **Land cover** still sets water, developed and wetland, and overrides the soil (see below).
 
-**Validity per input.** An abstaining head is written as the nodata that the engine already handles for that input, so the engine's existing rules apply unchanged:
+**Validity per input.** An abstaining head writes the nodata the engine already handles for that input, so its rules apply unchanged:
 
 | Input | When the head abstains | Engine behaviour today |
 |---|---|---|
-| Ground (soil classes) | ground class 6 | not assessed |
+| Soil | soil code 0 | ground class 6, not assessed |
 | Wetness | markfukt nodata (0) | fine soil counts as wet (the conservative side) |
 | Stem spacing, diameter | NaN | no forest rule in that cell (the optimistic side, as today; reported) |
 | Slope p90 | never abstains | always predicted, with its interval |
 
-The ground raster enters through a new `--ground` input. It is mutually exclusive with `--soil`, carries the same legend, and the MANIFEST records which one was used. Abstention counts only soil abstention (class 6).
-- **255:** outside the area, unchanged.
-
-The end-to-end comparison in step 3 uses this same mapping for both layers, so water, developed and no-data cells are never compared as soil.
+The MANIFEST records which inputs were predicted. Abstention in the success criterion counts only soil abstention (soil code 0 on land).
 
 **Land cover (not a substituted input):** the current layer already takes land cover from the repo's TESSERA R4 annual model (`--land-cover` is the render run's `classification.tif`; unified schema: 10 water, 9 developed, plus the forest and wetland classes the rules use). That model needs no national data at inference and runs wherever the embeddings exist, so this plan does not replace or re-validate it. Its accuracy is the LULC model's own validation, outside this plan. In a new area, the agreement of water and developed with ESA WorldCover (global, 10 m: permanent water, built-up; IoU per class) is written into the MANIFEST as information, not as a gate. Inside Sweden, the held-out comparison in step 3 uses R4 land cover in both layers, so the comparison isolates the predicted soil, wetness, slope and forest inputs.
 
@@ -53,7 +50,7 @@ The end-to-end comparison in step 3 uses this same mapping for both layers, so w
    - the expected calibration error and a reliability curve per class;
    - the abstention rate.
 
-   The abstention threshold (no data, class 6) is chosen on the validation blocks, as the lowest uncertainty cut that keeps abstention under a cap fixed with the success criterion, never on the test area. The calibrated uncertainty is then propagated through the rules by Monte Carlo. K input sets (K = 32) are sampled from the calibrated heads, with a fixed seed recorded in the MANIFEST:
+   The soil abstention threshold (soil code 0) is chosen on the validation blocks, as the lowest uncertainty cut that keeps abstention under a cap fixed with the success criterion, never on the test area. The calibrated uncertainty is then propagated through the rules by Monte Carlo. K input sets (K = 32) are sampled from the calibrated heads, with a fixed seed recorded in the MANIFEST:
    - **Soil class:** drawn per cell from the temperature-scaled softmax.
    - **Each regression:** drawn per cell by inverse CDF from its calibrated quantiles (5, 10, 25, 50, 75, 90, 95 %), interpolated linearly and clamped at the 5 % and 95 % quantiles.
    - **Dependencies:** one uniform draw per head and set is shared by all cells of a 30 × 30-cell block. Draws are independent across blocks and across heads. Errors are therefore treated as correlated within about 300 m and independent between inputs. That is a stated assumption; the reliability of the Go probability on the test area shows whether it holds.
