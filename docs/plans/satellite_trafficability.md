@@ -57,7 +57,12 @@ These thresholds were fixed by Tobias on 2026-12-23, before any result was produ
 | Coverage of the 80 % intervals, per regression head (test blocks) | 75–85 % |
 | Abstention (no data from the heads), share of land cells | ≤ 10 % |
 
-**Route pairs:** the routes use the fixed points file (`routes-5a312b0/points.geojson`, 8 points) and `route_trafficability.py routes` with its defaults. The denominator is every pair reachable in the national-input layer. A pair the satellite layer cannot reach counts as an infinite difference, so it raises the median rather than leaving the set. Pairs that become reachable or unreachable are listed separately. The current maps are compared with Spearman over the cells passable in both layers, with the same points.
+**Exact calculations** (the test area, its national-input layer N and its satellite-input layer S):
+- **Points.** The points are created once, from N, and frozen before S exists: `route_trafficability.py points --area <test-area polygon> --run <N> --n 8 --inset 200`, at the default `--max-snap`. The points file is kept with the frozen evaluation record, not in the repo, because the area's results are private. Its sha256 goes into the record.
+- **Go/No-Go agreement.** Each cell inside the area (`go != 255` in N) gets one of three states in each layer: Go (go = 1, slow go included), No-Go (go = 0), or not assessed (go = 2, which includes no data and an abstaining head). Agreement is the share of those cells where the two states are equal, so an abstention where N assessed counts as disagreement.
+- **Speed MAE.** The mean of |speed_S − speed_N| over the cells that are Go in both layers.
+- **Route time.** For every pair (i, j) that N can reach, d_ij = |t_S − t_N| / t_N, where d_ij = ∞ if S cannot reach the pair. The criterion is the median of d_ij over all those pairs. Pairs that only S can reach are listed but not scored.
+- **Current maps.** Spearman's ρ between the two `current` maps over the cells passable in both layers, for the same points.
 
 **What gates and what is reported:** only the table above gates pass or fail. The class calibration (ECE, reliability curves), the abstention quality and the Go probability's reliability are reported alongside, with no thresholds of their own, and the plan claims no more for them.
 
