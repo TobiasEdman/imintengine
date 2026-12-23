@@ -38,6 +38,16 @@ The MANIFEST records which inputs were predicted. Abstention in the success crit
 **Models:** small per-target heads on the embeddings, the same kind as `imint/fm/tessera_seg.py`. Each predicts a value or class and an uncertainty (quantiles or an ensemble).
 
 ## Steps
+0. **Freeze the evaluation before any training.** A private evaluation record (JSON, kept with the area's results, not in the repo) fixes:
+   - the test-area polygon (file and sha256);
+   - the spatial-block grid and its assignment to training, validation and test (a seeded assignment file and its sha256);
+   - the label year;
+   - the TESSERA embedding year;
+   - the national-input reference layer N (run directory and its MANIFEST sha256);
+   - the points file (step 3) and its sha256;
+   - the thresholds below.
+
+   The record's own sha256 goes into this task before the first head is trained. Nothing in it may change after training or model selection starts. A change means a new record and a new task, and every result names the record it was scored against.
 1. **Labels and tiles.** Sample training tiles across Sweden, stratified by soil, land cover and region. Labels come from the national layers at the label year: slope p90; the engine's internal soil code (1, 2, 3, 5, 6), as `build_trafficability.py` rasterizes it from SGU before `ground_type()` applies wetness and land cover; the markfukt index; spacing and diameter. The data are split into three parts by spatial blocks: training, validation (for calibration and thresholds) and test. The test area and the blocks around it sit in the test part and are never used to fit or tune anything.
 2. **Heads.** Train one head per input. On spatial-block hold-out, report F1 per soil code for the soil head and MAE for slope, wetness, spacing and diameter. Report the derived ground class separately: `ground_type()` applied to the predicted soil, the predicted wetness and R4 land cover, against the same function on the national inputs. That separates soil errors from wetness errors.
 3. **End to end.** Run `build_trafficability.py` on the held-out test area twice, once with predicted inputs and once with the national ones. Compare the two:
