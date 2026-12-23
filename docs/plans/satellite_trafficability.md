@@ -17,11 +17,13 @@ Satellite models predict each input of the rule engine, and the FOI tables then 
 
 **Ground-type contract.** The predicted ground raster must use the engine's full legend (`build_trafficability.py`, MANIFEST `legends.ground`), not only the soil classes:
 - **Soil classes, predicted by the head inside land cells:** 0 firm, 1 dry fine, 2 wet fine, 3 deep organic, 7 thin organic on firm, 8 thin organic on fine.
-- **4 water and 5 developed:** these come from the land-cover map, as they do today (water from land cover only). Where national data are missing, that map is the TESSERA land-cover map, which exists everywhere. The head never predicts them, and they override any soil prediction.
+- **4 water and 5 developed:** these come from the land-cover map, as they do today (water from land cover only). The head never predicts them, and they override any soil prediction.
 - **6 no data:** a cell where an input is missing or the head abstains (its uncertainty exceeds a threshold set in step 2). The engine then leaves the cell not assessed, as it does today, instead of silently treating it as firm or fine.
 - **255:** outside the area, unchanged.
 
 The end-to-end comparison in step 3 uses this same mapping for both layers, so water, developed and no-data cells are never compared as soil.
+
+**Land cover:** the repo's TESSERA R4 annual land-cover model (the unified schema: class 10 water, class 9 developed, plus the forest and wetland classes the rules use). It runs on the same TESSERA embeddings, so it exists wherever the embeddings do, with no national data. Water and developed are the classes the trafficability layer depends on most. In a new area they are checked against ESA WorldCover (global, 10 m: permanent water, built-up) before the layer is trusted, and the agreement goes into the MANIFEST. Inside Sweden, the held-out comparison in step 3 uses R4 land cover in both layers, so the comparison isolates the predicted soil, wetness, slope and forest inputs.
 
 **Inputs:** TESSERA annual 128-D embeddings (Sentinel-1/2, 10 m, global; `imint/fm/loaders/tessera.py`, `scripts/enrich_tiles_tessera.py`), GLO-30 with derived slope and wetness indices, and optionally the S1 season composites. All of these use the repo's existing fetchers.
 
