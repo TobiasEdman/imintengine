@@ -23,7 +23,7 @@ Satellite models predict each input of the rule engine, and the FOI tables then 
 
 The end-to-end comparison in step 3 uses this same mapping for both layers, so water, developed and no-data cells are never compared as soil.
 
-**Land cover:** the repo's TESSERA R4 annual land-cover model (the unified schema: class 10 water, class 9 developed, plus the forest and wetland classes the rules use). It runs on the same TESSERA embeddings, so it exists wherever the embeddings do, with no national data. Water and developed are the classes the trafficability layer depends on most. In a new area they are checked against ESA WorldCover (global, 10 m: permanent water, built-up) before the layer is trusted, and the agreement goes into the MANIFEST. Inside Sweden, the held-out comparison in step 3 uses R4 land cover in both layers, so the comparison isolates the predicted soil, wetness, slope and forest inputs.
+**Land cover (not a substituted input):** the current layer already takes land cover from the repo's TESSERA R4 annual model (`--land-cover` is the render run's `classification.tif`; unified schema: 10 water, 9 developed, plus the forest and wetland classes the rules use). That model needs no national data at inference and runs wherever the embeddings exist, so this plan does not replace or re-validate it. Its accuracy is the LULC model's own validation, outside this plan. Water and developed are the classes the trafficability layer depends on most. In a new area they are checked against ESA WorldCover (global, 10 m: permanent water, built-up) before the layer is trusted, and the agreement goes into the MANIFEST. Inside Sweden, the held-out comparison in step 3 uses R4 land cover in both layers, so the comparison isolates the predicted soil, wetness, slope and forest inputs.
 
 **Inputs:** TESSERA annual 128-D embeddings (Sentinel-1/2, 10 m, global; `imint/fm/loaders/tessera.py`, `scripts/enrich_tiles_tessera.py`), GLO-30 with derived slope and wetness indices, and optionally the S1 season composites. All of these use the repo's existing fetchers.
 
@@ -52,10 +52,14 @@ These thresholds were fixed by Tobias on 2026-12-23, before any result was produ
 |---|---|
 | Go/No-Go agreement (land cells, under the shared contract) | ≥ 85 % |
 | Speed MAE on cells that are Go in both layers | ≤ 5 km/h |
-| Median absolute route-time difference over the reachable pairs | ≤ 15 % |
+| Median absolute relative route-time difference (see below) | ≤ 15 % |
 | Spearman correlation of the pairwise current maps | ≥ 0.7 |
 | Coverage of the 80 % intervals, per regression head (test blocks) | 75–85 % |
 | Abstention (no data from the heads), share of land cells | ≤ 10 % |
+
+**Route pairs:** the routes use the fixed points file (`routes-5a312b0/points.geojson`, 8 points) and `route_trafficability.py routes` with its defaults. The denominator is every pair reachable in the national-input layer. A pair the satellite layer cannot reach counts as an infinite difference, so it raises the median rather than leaving the set. Pairs that become reachable or unreachable are listed separately. The current maps are compared with Spearman over the cells passable in both layers, with the same points.
+
+**What gates and what is reported:** only the table above gates pass or fail. The class calibration (ECE, reliability curves), the abstention quality and the Go probability's reliability are reported alongside, with no thresholds of their own, and the plan claims no more for them.
 
 The satellite version passes only if every threshold holds for both vehicles. The thresholds, the split and the test area do not change after the first result.
 
