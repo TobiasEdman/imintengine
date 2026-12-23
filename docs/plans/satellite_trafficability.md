@@ -11,9 +11,17 @@ Satellite models predict each input of the rule engine, and the FOI tables then 
 | Input today | Satellite substitute | Expected quality |
 |---|---|---|
 | Slope, p90 of 2.5 m Horn per 10 m cell (LM 1 m) | Copernicus GLO-30 (`imint/training/copernicus_dem.py`) plus a regression of the 1 m p90 slope from GLO-30 slope, relief and S1/S2 texture | Moderate: 30 m smooths steep ground, so without the correction it errs toward Go |
-| Ground type (SGU soil + markfukt rule) | Classification into the rule's classes (firm, dry fine, wet fine, thin organic, deep organic) | Good for peat and wetland; weak for clay, till and sand under forest |
+| Ground type (SGU soil + markfukt rule) | Classification into the rule's soil classes (see the contract below) | Good for peat and wetland; weak for clay, till and sand under forest |
 | Wetness (SLU markfukt index) | Regression from seasonal S1 backscatter (`imint/data/mpc_s1.py`, PC RTC) plus DEM wetness indices | Good for surface and seasonal wetness; not the same quantity as SLU's index |
 | Stem spacing, diameter (SKS) | Regression | Height good; spacing and diameter weaker |
+
+**Ground-type contract.** The predicted ground raster must use the engine's full legend (`build_trafficability.py`, MANIFEST `legends.ground`), not only the soil classes:
+- **Soil classes, predicted by the head inside land cells:** 0 firm, 1 dry fine, 2 wet fine, 3 deep organic, 7 thin organic on firm, 8 thin organic on fine.
+- **4 water and 5 developed:** these come from the land-cover map, as they do today (water from land cover only). Where national data are missing, that map is the TESSERA land-cover map, which exists everywhere. The head never predicts them, and they override any soil prediction.
+- **6 no data:** a cell where an input is missing or the head abstains (its uncertainty exceeds a threshold set in step 2). The engine then leaves the cell not assessed, as it does today, instead of silently treating it as firm or fine.
+- **255:** outside the area, unchanged.
+
+The end-to-end comparison in step 3 uses this same mapping for both layers, so water, developed and no-data cells are never compared as soil.
 
 **Inputs:** TESSERA annual 128-D embeddings (Sentinel-1/2, 10 m, global; `imint/fm/loaders/tessera.py`, `scripts/enrich_tiles_tessera.py`), GLO-30 with derived slope and wetness indices, and optionally the S1 season composites. All of these use the repo's existing fetchers.
 
