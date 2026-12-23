@@ -1,0 +1,50 @@
+# Plan — trafficability inputs from Sentinel-1/2 where laser and soil maps are missing
+
+**Status:** PROPOSED (task 0207) · **Created:** 2026-12-23
+
+## Why
+`scripts/build_trafficability.py` needs four national layers: Lantmäteriet's 1 m DTM (slope), SGU's soil map (ground type), SLU's soil-moisture map (wetness) and Skogsstyrelsen's forest data (stem spacing and diameter for the corridor rule). Outside Sweden, or wherever one of them is missing, the layer cannot be built. Sentinel-1/2 and a global DEM cover everywhere.
+
+## Approach: predict the inputs, keep the rules
+Satellite models predict each input of the rule engine, and the FOI tables then compute speed and Go/No-Go as they do today. The rules stay traceable, and every input gets its own error and uncertainty. A model that learns speed or Go/No-Go directly would only learn to imitate our rule layer.
+
+| Input today | Satellite substitute | Expected quality |
+|---|---|---|
+| Slope, p90 of 2.5 m Horn per 10 m cell (LM 1 m) | Copernicus GLO-30 (`imint/training/copernicus_dem.py`) plus a regression of the 1 m p90 slope from GLO-30 slope, relief and S1/S2 texture | Moderate: 30 m smooths steep ground, so without the correction it errs toward Go |
+| Ground type (SGU soil + markfukt rule) | Classification into the rule's classes (firm, dry fine, wet fine, thin organic, deep organic) | Good for peat and wetland; weak for clay, till and sand under forest |
+| Wetness (SLU markfukt index) | Regression from seasonal S1 backscatter (`imint/data/mpc_s1.py`, PC RTC) plus DEM wetness indices | Good for surface and seasonal wetness; not the same quantity as SLU's index |
+| Stem spacing, diameter (SKS) | Regression | Height good; spacing and diameter weaker |
+
+**Inputs:** TESSERA annual 128-D embeddings (Sentinel-1/2, 10 m, global; `imint/fm/loaders/tessera.py`, `scripts/enrich_tiles_tessera.py`), GLO-30 with derived slope and wetness indices, and optionally the S1 season composites. All of these use the repo's existing fetchers.
+
+**Models:** small per-target heads on the embeddings, the same kind as `imint/fm/tessera_seg.py`. Each predicts a value or class and an uncertainty (quantiles or an ensemble).
+
+## Steps
+1. **Labels and tiles.** Sample training tiles across Sweden, stratified by soil, land cover and region. Labels come from the national layers at the label year: slope p90, the rule's ground class, the markfukt index, spacing and diameter. The test area and spatial blocks around it are held out.
+2. **Heads.** Train one head per input. Report per-input metrics on spatial-block hold-out: F1 per ground class, and MAE for slope, wetness, spacing and diameter.
+3. **End to end.** Run `build_trafficability.py` on the held-out test area twice, once with predicted inputs and once with the national ones. Compare the two:
+   - Go/No-Go agreement;
+   - speed error;
+   - route time difference (`route_trafficability.py routes`);
+   - current-map correlation (`current`).
+4. **Uncertainty.** Propagate input uncertainty through the rules (Monte Carlo over predicted classes and values) into a probability of Go per cell.
+5. **Integration.** `build_trafficability.py` accepts predicted rasters under the same grid and nodata contract, and records in its MANIFEST which inputs were predicted.
+
+## Success criterion
+Fixed in advance, before any result is seen. Tobias sets the thresholds for the end-to-end comparison in step 3.
+
+## Not in scope
+- field validation of trafficability;
+- new vehicle models;
+- sensors other than Sentinel-1/2 and the global DEM;
+- running the predicted layer in a target area outside Sweden. That needs its own validation, at least a few reference sites there.
+
+## Risks
+- **Noisy labels.** The labels are themselves maps or models; SGU positions, for example, are uncertain by 50–200 m. The heads inherit that error. There is no ground truth for trafficability.
+- **Domain shift.** The heads are trained on Swedish geology, climate and forestry, and transfer elsewhere is unproven.
+- **Slope.** A 30 m DEM hides the short, steep slopes that decide Go/No-Go for the wheeled vehicle. Of the four inputs, the slope correction has the most at stake.
+
+## Open decisions
+- the extent of the training region and the number of tiles;
+- compute (ICE GPU or local) and the TESSERA year(s);
+- the success thresholds (see above).
