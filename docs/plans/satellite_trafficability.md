@@ -18,12 +18,23 @@ Satellite models predict each input of the rule engine, and the FOI tables then 
 **Ground-type contract.** The predicted ground raster must use the engine's full legend (`build_trafficability.py`, MANIFEST `legends.ground`), not only the soil classes:
 - **Soil classes, predicted by the head inside land cells:** 0 firm, 1 dry fine, 2 wet fine, 3 deep organic, 7 thin organic on firm, 8 thin organic on fine.
 - **4 water and 5 developed:** these come from the land-cover map, as they do today (water from land cover only). The head never predicts them, and they override any soil prediction.
-- **6 no data:** a cell where an input is missing or the head abstains (its uncertainty exceeds a threshold set in step 2). The engine then leaves the cell not assessed, as it does today, instead of silently treating it as firm or fine.
+- **6 no data:** a land cell where the soil head abstains (its uncertainty exceeds the threshold chosen in step 4) or its embeddings are missing. The engine leaves the cell not assessed, as it does for class 6 today, instead of silently treating it as firm or fine.
+
+**Validity per input.** An abstaining head is written as the nodata that the engine already handles for that input, so the engine's existing rules apply unchanged:
+
+| Input | When the head abstains | Engine behaviour today |
+|---|---|---|
+| Ground (soil classes) | ground class 6 | not assessed |
+| Wetness | markfukt nodata (0) | fine soil counts as wet (the conservative side) |
+| Stem spacing, diameter | NaN | no forest rule in that cell (the optimistic side, as today; reported) |
+| Slope p90 | never abstains | always predicted, with its interval |
+
+The ground raster enters through a new `--ground` input. It is mutually exclusive with `--soil`, carries the same legend, and the MANIFEST records which one was used. Abstention counts only soil abstention (class 6).
 - **255:** outside the area, unchanged.
 
 The end-to-end comparison in step 3 uses this same mapping for both layers, so water, developed and no-data cells are never compared as soil.
 
-**Land cover (not a substituted input):** the current layer already takes land cover from the repo's TESSERA R4 annual model (`--land-cover` is the render run's `classification.tif`; unified schema: 10 water, 9 developed, plus the forest and wetland classes the rules use). That model needs no national data at inference and runs wherever the embeddings exist, so this plan does not replace or re-validate it. Its accuracy is the LULC model's own validation, outside this plan. Water and developed are the classes the trafficability layer depends on most. In a new area they are checked against ESA WorldCover (global, 10 m: permanent water, built-up) before the layer is trusted, and the agreement goes into the MANIFEST. Inside Sweden, the held-out comparison in step 3 uses R4 land cover in both layers, so the comparison isolates the predicted soil, wetness, slope and forest inputs.
+**Land cover (not a substituted input):** the current layer already takes land cover from the repo's TESSERA R4 annual model (`--land-cover` is the render run's `classification.tif`; unified schema: 10 water, 9 developed, plus the forest and wetland classes the rules use). That model needs no national data at inference and runs wherever the embeddings exist, so this plan does not replace or re-validate it. Its accuracy is the LULC model's own validation, outside this plan. In a new area, the agreement of water and developed with ESA WorldCover (global, 10 m: permanent water, built-up; IoU per class) is written into the MANIFEST as information, not as a gate. Inside Sweden, the held-out comparison in step 3 uses R4 land cover in both layers, so the comparison isolates the predicted soil, wetness, slope and forest inputs.
 
 **Inputs:** TESSERA annual 128-D embeddings (Sentinel-1/2, 10 m, global; `imint/fm/loaders/tessera.py`, `scripts/enrich_tiles_tessera.py`), GLO-30 with derived slope and wetness indices, and optionally the S1 season composites. All of these use the repo's existing fetchers.
 
@@ -42,7 +53,7 @@ The end-to-end comparison in step 3 uses this same mapping for both layers, so w
    - the expected calibration error and a reliability curve per class;
    - the abstention rate.
 
-   The abstention threshold (no data, class 6) is chosen on the validation blocks, as the lowest uncertainty cut that keeps abstention under a cap fixed with the success criterion, never on the test area. The calibrated uncertainty is then propagated through the rules (Monte Carlo over predicted classes and values) into a probability of Go per cell, and that probability's reliability is reported on the test area.
+   The abstention threshold (no data, class 6) is chosen on the validation blocks, as the lowest uncertainty cut that keeps abstention under a cap fixed with the success criterion, never on the test area. The calibrated uncertainty is then propagated through the rules by Monte Carlo. K input sets (K = 32) are sampled from the calibrated heads, `build_trafficability.py` runs once per set, unchanged and deterministic, and the share of runs in which a cell is Go is written as `go_probability_<vehicle>.tif` beside the layer. The success criterion uses only the deterministic run from the point predictions (the most likely class and the median value). The Go probability is reported, with its reliability on the test area.
 5. **Integration.** `build_trafficability.py` accepts predicted rasters under the same grid and nodata contract, and records in its MANIFEST which inputs were predicted.
 
 ## Success criterion
