@@ -53,7 +53,12 @@ The end-to-end comparison in step 3 uses this same mapping for both layers, so w
    - the expected calibration error and a reliability curve per class;
    - the abstention rate.
 
-   The abstention threshold (no data, class 6) is chosen on the validation blocks, as the lowest uncertainty cut that keeps abstention under a cap fixed with the success criterion, never on the test area. The calibrated uncertainty is then propagated through the rules by Monte Carlo. K input sets (K = 32) are sampled from the calibrated heads, `build_trafficability.py` runs once per set, unchanged and deterministic, and the share of runs in which a cell is Go is written as `go_probability_<vehicle>.tif` beside the layer. The success criterion uses only the deterministic run from the point predictions (the most likely class and the median value). The Go probability is reported, with its reliability on the test area.
+   The abstention threshold (no data, class 6) is chosen on the validation blocks, as the lowest uncertainty cut that keeps abstention under a cap fixed with the success criterion, never on the test area. The calibrated uncertainty is then propagated through the rules by Monte Carlo. K input sets (K = 32) are sampled from the calibrated heads, with a fixed seed recorded in the MANIFEST:
+   - **Soil class:** drawn per cell from the temperature-scaled softmax.
+   - **Each regression:** drawn per cell by inverse CDF from its calibrated quantiles (5, 10, 25, 50, 75, 90, 95 %), interpolated linearly and clamped at the 5 % and 95 % quantiles.
+   - **Dependencies:** one uniform draw per head and set is shared by all cells of a 30 × 30-cell block. Draws are independent across blocks and across heads. Errors are therefore treated as correlated within about 300 m and independent between inputs. That is a stated assumption; the reliability of the Go probability on the test area shows whether it holds.
+
+   `build_trafficability.py` runs once per set, unchanged and deterministic, and the share of runs in which a cell is Go is written as `go_probability_<vehicle>.tif` beside the layer. The success criterion uses only the deterministic run from the point predictions (the most likely class and the median value). The Go probability is reported, with its reliability on the test area.
 5. **Integration.** `build_trafficability.py` accepts predicted rasters under the same grid and nodata contract, and records in its MANIFEST which inputs were predicted.
 
 ## Success criterion
