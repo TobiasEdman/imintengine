@@ -12,7 +12,7 @@ Satellite models predict each input of the rule engine, and the FOI tables then 
 |---|---|---|
 | Slope, p90 of 2.5 m Horn per 10 m cell (LM 1 m) | Copernicus GLO-30 (`imint/training/copernicus_dem.py`) plus a regression of the 1 m p90 slope from GLO-30 slope, relief and S1/S2 texture | Moderate: 30 m smooths steep ground, so without the correction it errs toward Go |
 | Ground type (SGU soil + markfukt rule) | Classification into the rule's soil classes (see the contract below) | Good for peat and wetland; weak for clay, till and sand under forest |
-| Wetness (SLU markfukt index) | Regression from seasonal S1 backscatter (`imint/data/mpc_s1.py`, PC RTC) plus DEM wetness indices | Good for surface and seasonal wetness; not the same quantity as SLU's index |
+| Wetness (SLU markfukt index) | Regression from seasonal S1 backscatter (`imint/training/pc_s1_rtc.py`, PC RTC season composites) plus DEM wetness indices | Good for surface and seasonal wetness; not the same quantity as SLU's index |
 | Stem spacing, diameter (SKS) | Regression | Height good; spacing and diameter weaker |
 
 **Ground-type contract.** The predicted ground raster must use the engine's full legend (`build_trafficability.py`, MANIFEST `legends.ground`), not only the soil classes:
