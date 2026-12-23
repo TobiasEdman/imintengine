@@ -28,18 +28,34 @@ The end-to-end comparison in step 3 uses this same mapping for both layers, so w
 **Models:** small per-target heads on the embeddings, the same kind as `imint/fm/tessera_seg.py`. Each predicts a value or class and an uncertainty (quantiles or an ensemble).
 
 ## Steps
-1. **Labels and tiles.** Sample training tiles across Sweden, stratified by soil, land cover and region. Labels come from the national layers at the label year: slope p90, the rule's ground class, the markfukt index, spacing and diameter. The test area and spatial blocks around it are held out.
+1. **Labels and tiles.** Sample training tiles across Sweden, stratified by soil, land cover and region. Labels come from the national layers at the label year: slope p90, the rule's ground class, the markfukt index, spacing and diameter. The data are split into three parts by spatial blocks: training, validation (for calibration and thresholds) and test. The test area and the blocks around it sit in the test part and are never used to fit or tune anything.
 2. **Heads.** Train one head per input. Report per-input metrics on spatial-block hold-out: F1 per ground class, and MAE for slope, wetness, spacing and diameter.
 3. **End to end.** Run `build_trafficability.py` on the held-out test area twice, once with predicted inputs and once with the national ones. Compare the two:
    - Go/No-Go agreement;
    - speed error;
    - route time difference (`route_trafficability.py routes`);
    - current-map correlation (`current`).
-4. **Uncertainty.** Propagate input uncertainty through the rules (Monte Carlo over predicted classes and values) into a probability of Go per cell.
+4. **Uncertainty.** Calibrate each head on the validation blocks: temperature scaling for the classes, and interval coverage for the regressions. On the test blocks, report:
+   - the coverage of the 80 % and 95 % intervals;
+   - the expected calibration error and a reliability curve per class;
+   - the abstention rate.
+
+   The abstention threshold (no data, class 6) is chosen on the validation blocks, as the lowest uncertainty cut that keeps abstention under a cap fixed with the success criterion, never on the test area. The calibrated uncertainty is then propagated through the rules (Monte Carlo over predicted classes and values) into a probability of Go per cell, and that probability's reliability is reported on the test area.
 5. **Integration.** `build_trafficability.py` accepts predicted rasters under the same grid and nodata contract, and records in its MANIFEST which inputs were predicted.
 
 ## Success criterion
-Fixed in advance, before any result is seen. Tobias sets the thresholds for the end-to-end comparison in step 3.
+These thresholds were fixed by Tobias on 2026-12-23, before any result was produced. They are measured on the held-out test area, the satellite-input layer against the national-input layer, for both vehicles:
+
+| Measure | Threshold |
+|---|---|
+| Go/No-Go agreement (land cells, under the shared contract) | ≥ 85 % |
+| Speed MAE on cells that are Go in both layers | ≤ 5 km/h |
+| Median absolute route-time difference over the reachable pairs | ≤ 15 % |
+| Spearman correlation of the pairwise current maps | ≥ 0.7 |
+| Coverage of the 80 % intervals, per regression head (test blocks) | 75–85 % |
+| Abstention (no data from the heads), share of land cells | ≤ 10 % |
+
+The satellite version passes only if every threshold holds for both vehicles. The thresholds, the split and the test area do not change after the first result.
 
 ## Not in scope
 - field validation of trafficability;
@@ -55,4 +71,3 @@ Fixed in advance, before any result is seen. Tobias sets the thresholds for the 
 ## Open decisions
 - the extent of the training region and the number of tiles;
 - compute (ICE GPU or local) and the TESSERA year(s);
-- the success thresholds (see above).
