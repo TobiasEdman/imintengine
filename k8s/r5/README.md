@@ -1,5 +1,13 @@
 # R5 TESSERA pilot Jobs on ice
 
+> **Status: closed 2026-12-28.** All seven steps ran; Tobias closed the pilot
+> and the outcome is recorded privately. These manifests are kept as the
+> record of what ran. They cannot run again as written: on 2026-12-30 the
+> outputs under `/cephfs/r5` moved from the PVC `imint-data` on ice to
+> icekube (namespace `prithvi-training-default`, PVC `training-data-cephfs`,
+> `/cephfs/r5`, same layout, every file checked by sha256), and the ice copy
+> was deleted on Tobias's go. Do not restart R5 without his order.
+
 Seven Jobs, one per step of
 [`docs/experiments/r5_tessera_pilot.md`](../../docs/experiments/r5_tessera_pilot.md),
 in namespace `mmm-nlp-group` on the PVC `imint-data`. Tobias gave the go to
