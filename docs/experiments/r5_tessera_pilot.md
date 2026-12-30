@@ -1,5 +1,15 @@
 # TESSERA v2 R5 pilot: preparation and fixed acceptance
 
+> **Status: closed 2026-12-28.** All seven steps ran and Tobias closed the
+> pilot after the comparison. The outcome is recorded privately; no result
+> belongs in this repository. Do not restart R5 without his order.
+>
+> The outputs moved on 2026-12-30 from ice to icekube: namespace
+> `prithvi-training-default`, PVC `training-data-cephfs`, `/cephfs/r5`, same
+> layout. All 9,558 files were checked by sha256 on both sides before the ice
+> copy was deleted. The rest of this document is the design record as it
+> stood during the run, so its paths on ice are historical.
+
 This prepares the 2026-10-19 decision: R5 adds LUCAS crop type to R4,
 using TESSERA only, after the NFI freeze. No production dataset, checkpoint,
 cluster job or GPU budget is changed by this PR. The experiment declaration is

@@ -115,7 +115,8 @@ Modellen har två output-huvuden från samma backbone:
 
   **Undantag: R5-piloten** (Tobias 2026-12-10): R5 tränar på IM-023-kontrollens
   kohort, så tiles utan `frame_2016` räknas och listas i stället för att
-  vägras; se `docs/experiments/r5_tessera_pilot.md`.
+  vägras; se `docs/experiments/r5_tessera_pilot.md`. Piloten stängdes
+  2026-12-28, så undantaget är historiskt och gäller inga nya körningar.
 
 ## Datapipeline — 2 steg
 
