@@ -1,0 +1,29 @@
+{
+ "schema": "lucas-heldout-expected-counts-v1",
+ "preregistration": "docs/experiments/class-separability/retrain_five_forest.md, LUCAS på tiles utanför träningen, förregistrerat",
+ "approved": {"by": "Tobias", "date": "2026-12-07"},
+ "source": {
+  "count": "lucas-heldout-count-20261207.json",
+  "sha256": "0b747123db12947032ede4429a3420c6cf90614b98ece853d924641676ccbd60",
+  "section": "any_year_crops_year_matched without class -1; year_matched total without class -1",
+  "made_without_any_model": true
+ },
+ "per_class": [
+  {"class": 1, "name": "tallskog", "points": 295},
+  {"class": 2, "name": "granskog", "points": 263},
+  {"class": 3, "name": "lövskog", "points": 120},
+  {"class": 4, "name": "blandskog", "points": 367},
+  {"class": 7, "name": "våtmark", "points": 188},
+  {"class": 8, "name": "öppen mark", "points": 112},
+  {"class": 9, "name": "bebyggelse", "points": 57},
+  {"class": 10, "name": "vatten", "points": 653},
+  {"class": 11, "name": "vete", "points": 4},
+  {"class": 12, "name": "korn", "points": 1},
+  {"class": 15, "name": "slåttervall", "points": 5},
+  {"class": 16, "name": "bete", "points": 54},
+  {"class": 24, "name": "buskdominerad mark", "points": 255},
+  {"class": 27, "name": "öppen mark utan vegetation", "points": 91}
+ ],
+ "total": 2465,
+ "year_matched_total": 1215
+}

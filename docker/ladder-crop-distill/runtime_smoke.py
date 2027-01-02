@@ -115,6 +115,17 @@ def smoke_amendment_checkpoints() -> None:
     print({"status": "ok", "environment": "amendment-checkpoints", "device": "meta"})
 
 
+def smoke_amendment2_checkpoints() -> None:
+    """Amendment 2's checkpoint child: amendment 1's metadata plus the temporal frames."""
+    cell = _run_checkpoint_child(
+        "scripts/nfi_amendment_f5_checkpoints.py", "im023_prithvi_f5",
+        {"num_classes": 29, "enable_tradslag_head": True, "num_tradslag": 4,
+         "num_temporal_frames": 4})["im023_prithvi_f5"]
+    assert cell["num_classes"] == 29 and cell["fraction_head"] is True
+    assert cell["num_temporal_frames"] == 4
+    print({"status": "ok", "environment": "amendment2-checkpoints", "device": "meta"})
+
+
 def smoke_model() -> None:
     import numpy
     import terratorch
@@ -182,21 +193,44 @@ def smoke_model() -> None:
         "scripts/crop_distill_provenance.py",
         "scripts/extract_plot_features.py",
         "scripts/run_crop_distill_job.py",
+        "scripts/r5_tessera_pilot.py",
+        "scripts/run_r5_tessera.py",
     ):
         path = source_root / relative
         compile(path.read_text(encoding="utf-8"), relative, "exec")
-    # The IM-023 amendment and LUCAS Jobs' model-environment entrypoints:
+    # The IM-023 amendments' and LUCAS Jobs' model-environment entrypoints:
     # imported, so a missing or ABI-incompatible dependency fails the build.
     for relative in (
         "scripts/infer_nfi_amendment.py",
         "scripts/score_nfi_amendment.py",
+        "scripts/infer_nfi_amendment_f5.py",
+        "scripts/score_nfi_amendment_f5.py",
         "scripts/validate_against_lucas.py",
+        "scripts/build_lucas_heldout_index.py",
+        "scripts/score_lucas_heldout.py",
     ):
         _load_script(source_root / relative)
+
+    # Import the actual R5 entrypoints in the pinned model environment.
+    # Their source and config travel in SOURCE_ARCHIVE_SELECTION and runtime.json.
+    from scripts import r5_tessera_pilot, run_r5_tessera
+    import json
+    declaration = json.loads((source_root / "config/r5_tessera_pilot.json").read_text())
+    assert declaration["embedding_source"] == r5_tessera_pilot.TESSERA_SOURCE
+    assert (declaration["comparison"]["baseline_checkpoint"]["sha256"]
+            == r5_tessera_pilot.CONTROL_CHECKPOINT_SHA256)
+    assert run_r5_tessera.CONTROL_VARIANT == "control"
+    # R5 trains through the control's entrypoint in this environment: load it
+    # and the trainer so a missing training dependency fails the build. The
+    # source pin is checked where R5 runs (train_arm, produce), not here: this
+    # image is shared and must not be frozen to the control's training code.
+    _load_script(source_root / "scripts/train_unified.py")
+    import imint.training.trainer  # noqa: F401
 
     smoke_nmd_sampler()
     smoke_checkpoint_metadata()
     smoke_amendment_checkpoints()
+    smoke_amendment2_checkpoints()
     print({"status": "ok", "environment": "model", **actual_versions})
 
 
@@ -240,6 +274,7 @@ def smoke_scoring() -> None:
         "scripts/validate_against_nfi.py",
         "scripts/prepare_nfi_holdout.py",
         "scripts/prepare_nfi_amendment.py",
+        "scripts/prepare_nfi_amendment_f5.py",
         "scripts/ladder_fieldtruth_standings.py",
     ):
         _load_script(source_root / relative)

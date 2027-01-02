@@ -95,6 +95,119 @@ kräver ett nytt amendment, eftersom cellistan i `nfi_amendment.py` är låst
 till main, control och R4, och Tobias klartecken. Contorta-känsligheten
 hör till samma steg. Resultaten hålls privata till publiceringen.
 
+### Tillägg 2, förregistrerat
+
+Godkänt av Tobias 2026-12-05, innan någon av de nya cellerna poängsattes.
+
+**Det som redan är sett.** TESSERA f5 blev klar 2026-11-19, Prithvi f5 och
+Prithvi-kontrollen 2026-12-04 och 2026-12-05. Deras valideringsmått är
+sedda. De mäts mot varje körnings egna etiketter och säger inget om
+sanningen. Tillägg 1:s resultat för main, control och R4 är också kända
+(privat post). Inget NFI- eller LUCAS-resultat finns för någon av de tre nya
+körningarna. Prithvi-parets läsning förregistrerades 2026-12-02, innan det
+tränades (avsnittet "Goda resultat" nedan). Därför ändras inga trösklar,
+regler eller populationer från steg 3 i `retrain_barrblandskog.md`. De nya
+körningarna läggs till som celler och poängsätts med samma mått.
+
+**Frågorna.**
+- Blir klass 28 bättre när den förfinas mot NFI-provytorna, och kostar den
+  då de rena tall- och granklasserna mindre än main:s klass 28 gör
+  (TESSERA)?
+- Ger Prithvi f5 goda resultat enligt det förregistrerade villkoret?
+
+**Tillägget.** Ett nytt tillägg till frysningen från 2026-10-27, med eget
+protokoll-id (`nfi-freeze-2026-10-27-amendment-im023-f5-v1`), manifest,
+celler och kodpin, uppbyggt som tillägg 1. Tillägg 1:s modul, manifest och
+image lämnas orörda.
+
+- **Celler, sex stycken.** Alla inferreras i det nya tillägget med samma kod
+  och image, så att ingen jämförelse beror på två körmiljöer. Om main:s,
+  control:s och R4:s prediktioner blir identiska med tillägg 1:s redovisas
+  det, men det villkorar ingenting. Checkpointens sha256 pinnas av prepare.
+  - `im023_f5`: TESSERA f5, 29 klasser,
+    `/cephfs/checkpoints/im023/tessera_f5/best_model.pt` (sha256
+    `b5f8b3b8…`).
+  - `im023_main`, `im023_control` och `r4`: med tillägg 1:s checkpoints.
+  - `im023_prithvi_f5`: Prithvi-600M f5, 29 klasser,
+    `/cephfs/checkpoints/im023/prithvi600m_f5/best_model.pt`.
+  - `im023_prithvi_control`: Prithvi-600M-kontrollen, 28 klasser,
+    `/cephfs/checkpoints/im023/prithvi600m_control_ice/best_model.pt`.
+- **Sanning:** som i tillägg 1. Moment 3 poängsätts mot sanning v1.
+  Moment 5 poängsätts mot v1 plus barrblandskog härledd med
+  `derive_barrblandskog` (0,7 av barrvolymen). Det är samma regel som båda
+  f5-huvudena tränades mot, på provytor som är disjunkta från holdouten.
+- **Prediktorer:**
+  - TESSERA: a–d som i steg 3, plus e) TESSERA f5:s hårda huvud, med 28 som
+    egen klass, och f) andelsregeln på dess fraktionshuvud.
+  - Prithvi-paret: pe) Prithvi f5:s hårda huvud, pf) andelsregeln på dess
+    fraktionshuvud, pb) kontrollens hårda huvud och pc) andelsregeln på
+    kontrollens fraktionshuvud.
+
+**Läsningar, bestämda innan de nya cellerna poängsätts:**
+
+1. **Moment 3**, frysningens parade rapport med 28 ihopslagen efter
+   fraktionshuvudet: alla sex cellerna, med frysningens egna test. Inget
+   utslag, som i tillägg 1, utom villkor 3 i läsning 6.
+2. **Steg 3:s läsning för barrblandskog, med TESSERA f5 i main:s ställe.**
+   Villkor 1: ΔF1 = F1(c) − F1(e) har undre gräns över −0,02. Villkor 2:
+   ΔF1 = F1(e) − F1(b) för ren tall eller ren gran har övre gräns under
+   −0,02. Gäller båda rekommenderas härledning ur andelar, annars behålls
+   klassen.
+3. **TESSERA f5 mot main:** ΔF1 = F1(e) − F1(a) för barrblandskog, ren tall
+   och ren gran, var och en med ett tvåsidigt 95 %-intervall (2,5 %- och
+   97,5 %-kvantilerna) ur samma parade blockbootstrap. Ingen
+   Holm-korrektion: en jämförelse gäller en vinst och två en kostnad, och en
+   korrektion skulle göra en verklig kostnad svårare att upptäcka.
+   - TESSERA f5 är bättre än main på barrblandskog om hela intervallet
+     ligger över 0.
+   - TESSERA f5 kostar en ren klass om hela intervallet för tall eller gran
+     ligger under 0.
+   - Intervallen redovisas alltid. Ett intervall som omfattar 0 visar att
+     ingen skillnad påvisats, inte att skillnaden saknas.
+   - Odefinierade dragningar hanteras som i tillägg 1: intervallet saknas
+     och slutsatsen dras inte.
+   - Skillnaden mäter etiketterna och 2080 Ti-profilen tillsammans (FP32 och
+     batch 2, mot BF16 och batch 8 för main). Ingen kontroll skiljer dem åt
+     (Tobias 2026-11-17). Profilen ingår också i jämförelserna mot b och c.
+4. **Contorta:** samma beskrivande känslighet som i tillägg 1, för alla sex
+   cellerna. Ytor där contorta är minst 30 % av tallvolymen utesluts, i
+   moment 3 och 5. Den ger inget utslag.
+5. **LUCAS (moment 4)** körs för TESSERA f5 och för Prithvi-paret som i
+   tillägg 1. Klass 28 slås ihop till tall eller gran efter
+   fraktionshuvudets andelar och redovisas också som en egen kolumn utan
+   poäng. Main, control och R4 körs om med samma kod och image, av samma
+   skäl som för NFI. LUCAS ger inget utslag.
+6. **Prithvi f5, goda resultat:** villkoren i avsnittet "Goda resultat"
+   nedan, med e = pe, b = pb och c = pc. Villkor 3 läses i moment 3:s
+   parade rapport, Prithvi f5 mot Prithvi-kontrollen. Paret tränades med
+   samma recept på H100, så ingen profilskillnad blandas in.
+
+Gränser, SESOI, bootstrap och regeln för odefinierade gränser i läsning 1,
+2 och 4 är tillägg 1:s (`AMENDMENT_PROTOCOL`).
+
+**Beslut (Tobias 2026-11-29), för TESSERA-delen:**
+- Läsning 3 bygger på statistisk signifikans, med tvåsidigt 95 %-intervall
+  och utan Holm. En signifikant minskning för ren tall eller gran räknas som
+  en kostnad.
+- LUCAS körs för TESSERA f5.
+- Moment 1 och 2 (NMD-överensstämmelse och forest5-provet, utanför
+  frysningen) körs inte för f5.
+- Main, control och R4 inferreras om i det nya tillägget. Tillägg 1:s
+  dumpar återanvänds inte.
+
+**Beslut (Tobias 2026-12-05):**
+- Prithvi-paret poängsätts i samma tillägg, inte i ett eget.
+- Prepare, inferens och poängsättning körs på `ice` (namnrymden
+  `mmm-nlp-group`, PVC `imint-data`). TESSERA-cellernas och R4:s
+  checkpoints kopieras dit byte-identiskt. Frysningens tiles på `ice`
+  verifieras mot frysningens manifest innan något körs; prepare vägrar
+  redan om en fryst tile har ändrats eller saknas.
+- LUCAS körs även för Prithvi-paret.
+
+**Ordning.** Varje steg tas på Tobias klartecken: kod och tester i en PR,
+pin av image och commit, prepare och godkänt manifest, inferens och sist
+poängsättning (och LUCAS). Resultaten går till den privata posten.
+
 ## Prithvi-600M med fem skogsklasser, på klustret ice
 
 **Beslut (Tobias 2026-12-02):** Prithvi-600M tränas på f5-etiketterna, och
@@ -169,3 +282,79 @@ villkoren ska gälla:
 Valideringsmåtten från träningen ingår inte, eftersom de mäts mot varje
 körnings egna etiketter. Inga villkor ändras efter att resultat har setts.
 Omträningen startar på Tobias klartecken efter läsningen.
+
+## LUCAS på tiles utanför träningen, förregistrerat
+
+Godkänt av Tobias 2026-12-07, innan någon modell har körts på de hållna
+punkterna.
+
+**Varför.** Tillägg 2:s LUCAS-körning (moment 4) poängsatte 10 108 punkter,
+men 10 037 av dem ligger på tiles som modellerna tränades på. Bara 71 ligger
+på distill-splittens 53 hållna tiles. LUCAS-planen
+(`lucas_validation_plan.md`, RL3) kräver hållna tiles för huvudresultatet.
+Därför ger den körningen inget att fatta beslut på. Den här läsningen
+poängsätter samma sex celler på LUCAS-punkter som ingen modell har sett
+under träningen. Den ger inget automatiskt
+utslag; besluten som följer är Tobias.
+
+**Det som redan är sett.** Tillägg 2:s resultat: NFI-poängsättningen på
+samma utvärderingsrötter som används här, och LUCAS på tränings-tiles. Ett
+antal punkter per klass på hållna tiles, räknat 2026-12-07 utan någon modell
+(privat evidens, `lucas-heldout-count-20261207.json`). Inget LUCAS-resultat
+finns för punkterna på hållna tiles.
+
+**Population.**
+- Sanning: den svenska LUCAS-mängden (`lucas_truth_sweden.parquet`, sha256
+  `eac52622…`; 2018 Copernicus och 2022 EU), utan klass −1 (LC1-koder
+  som inte kan mappas eller observeras).
+- Tiles, här kallade hållna tiles: frysningens (2026-10-27)
+  utvärderingsrötter, 1 946 tiles: `holdout_eval_512`,
+  `unified_v2_512_nfi2024_staging` och top-up-rötterna 2018, 2019, 2021 och
+  2022.
+- En punkt räknas bara om den ligger utanför varje tränings-tile, oavsett
+  år (7 882 tiles, `tile_bbox_manifest.parquet`, sha256 `d5b5031b…`).
+- Grödor (klass 11–21) räknas bara när punktens inventeringsår är tilens år.
+  Övriga klasser poängsätts en gång, på den hållna tile vars år ligger
+  närmast inventeringsåret; vid lika avstånd väljs det tidigare året, och
+  bland tiles med samma år den vars centrum ligger närmast punkten.
+- Räkningen 2026-12-07 gav 2 465 poängsättbara punkter: tallskog 295,
+  granskog 263, lövskog 120, blandskog 367, vatten 653, våtmark 188,
+  buskdominerad mark 255, öppen mark 112, öppen mark utan vegetation 91,
+  bebyggelse 57, och grödor bara ett sextiotal. Indexet som byggs ska ge
+  samma antal per klass före validatorns 504 px-beskärning; avviker det
+  stoppas körningen. Antalet poängsatta punkter efter beskärningen redovisas
+  separat.
+- Känslighet: samma läsning på enbart årsmatchade punkter (1 215).
+
+**Celler.** Tillägg 2:s sex, med samma checkpoints (sha256 pinnade av
+tillägg 2:s manifest `c8d15427…`) och samma modell- och inferenskod.
+Indexkoden är ny, så imagen byggs om och pinnas i ett eget steg. Cellerna:
+`im023_f5`, `im023_main`, `im023_control`, `r4`, `im023_prithvi_f5`,
+`im023_prithvi_control`.
+
+**Mått,** som i tillägg 2:s moment 4:
+- Hårda huvudet med 28 ihopslagen efter fraktionshuvudet: total
+  överensstämmelse, κ och F1 per klass med minst 20 punkter. Klass 28 före
+  sammanslagningen redovisas som en kolumn utan poäng.
+- Fraktionshuvudet: argmax av tall/gran/löv mot LUCAS dominerande trädslag,
+  och mixedness-AUC.
+
+**Jämförelser.** Parade skillnader med blockbootstrap (50 km-rutor i
+EPSG:3006, tilldelade efter punktens koordinat, 10 000 dragningar, seed
+20260818), tvåsidigt 95 %-intervall, ingen Holm-korrektion:
+1. TESSERA f5 − main,
+2. TESSERA f5 − R4 (den serverade modellen),
+3. Prithvi f5 − Prithvi-kontrollen,
+4. Prithvi f5 − TESSERA f5.
+
+Var och en på total överensstämmelse, F1 för tallskog, granskog, lövskog
+och blandskog, och fraktionshuvudets argmax-överensstämmelse. En skillnad
+räknas som visad om hela intervallet ligger på ena sidan om 0. Ett
+intervall som omfattar 0 visar att ingen skillnad påvisats, inte att den
+saknas. Odefinierade dragningar: intervallet saknas och ingen slutsats dras.
+
+**Ordning,** varje steg på Tobias klartecken: den här texten, kod och tester
+i en PR (index över utvärderingsrötterna, validatorn läser tiles från flera
+rötter), indexbygget med kontroll mot räkningen, inferens och poängsättning
+på `ice` (2080 Ti), sist den privata posten. Resultaten hålls privata till
+publiceringen. Inga villkor ändras efter att resultat har setts.

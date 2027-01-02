@@ -283,3 +283,84 @@ def test_lucas_fraction_predict_fn_uses_one_forward_through_both_heads(monkeypat
     class_map, probs, fracs = predict("tile")
     assert class_map[:, 0].tolist() == [0, 1, 2] and fracs.shape == (4, 3, 2)
     assert calls == [{"img_size": 8, "aux_channel_names": None}]
+
+
+# ── held-out index (build_lucas_heldout_index.py): tiles under several roots ──
+def _named_index(tmp_path, names_and_roots):
+    rows, paths = [], {}
+    for i, (name, root) in enumerate(names_and_roots):
+        directory = tmp_path / root
+        directory.mkdir(exist_ok=True)
+        path = directory / f"{name}.npz"
+        path.write_bytes(b"tile")
+        paths[name] = str(path)
+        rows.append(dict(_pt(f"p{i}", 1, 0, 0, tile=name, split="heldout"), tile_path=str(path)))
+    return pd.DataFrame(rows), paths
+
+
+def test_index_tile_path_is_read_across_roots(tmp_path):
+    df, paths = _named_index(tmp_path, [("a", "root1"), ("b", "root2")])
+    out = val.resolve_tile_paths(df, None)
+    assert out["tile_path"].tolist() == [paths["a"], paths["b"]]
+
+
+def test_a_missing_or_relative_index_tile_fails_instead_of_dropping(tmp_path):
+    df, paths = _named_index(tmp_path, [("a", "root1"), ("b", "root2")])
+    Path(paths["b"]).unlink()
+    with pytest.raises(SystemExit, match="0 relative and 1 missing"):
+        val.resolve_tile_paths(df, None)
+    df.loc[0, "tile_path"] = "root1/a.npz"
+    with pytest.raises(SystemExit, match="1 relative"):
+        val.resolve_tile_paths(df, None)
+
+
+def test_data_dir_is_refused_when_the_index_names_its_tiles(tmp_path):
+    df, _ = _named_index(tmp_path, [("a", "root1"), ("b", "root1")])
+    # Even a --data-dir naming the very same files: the index decides.
+    with pytest.raises(SystemExit, match="drop --data-dir"):
+        val.resolve_tile_paths(df, str(tmp_path / "root1"))
+
+
+def test_without_tile_path_data_dir_resolves_and_drops_as_before(tmp_path):
+    (tmp_path / "a.npz").write_bytes(b"tile")
+    df = pd.DataFrame([_pt("p0", 1, 0, 0, tile="a"), _pt("p1", 1, 0, 0, tile="gone")]
+                      ).drop(columns="tile_path")
+    out = val.resolve_tile_paths(df, str(tmp_path))
+    assert out["tile_path"].tolist() == [str(tmp_path / "a.npz")]
+    with pytest.raises(SystemExit, match="--data-dir is required"):
+        val.resolve_tile_paths(df, None)
+
+
+def test_heldout_index_reports_a_heldout_split_and_rejects_a_mix():
+    df = pd.DataFrame([_pt(f"t{i}", 1, 0, 0, dom="tall", split="heldout") for i in range(3)])
+    res = val.score_against_lucas(df, _mock_hard_predict, num_classes=28, min_support=1,
+                                  tile_years={"tileA": 2022})
+    l2b = res["l2b_hard_28class"]
+    assert set(l2b) == {"all", "heldout"} and l2b["heldout"]["n_points"] == 3
+    assert "training-tile footprints" in l2b["heldout"]["_note"]
+    mixed = pd.concat([df, pd.DataFrame([_pt("x", 1, 0, 0, split="train")])])
+    with pytest.raises(ValueError, match="neither"):
+        val.score_against_lucas(mixed, _mock_hard_predict, num_classes=28, min_support=1,
+                                tile_years={"tileA": 2022})
+
+
+def test_per_point_carries_index_coordinates_year_offset_and_fraction_argmax():
+    df = _l2a_index().assign(Easting=[1.0, 2.0, 3.0, 4.0], Northing=[5.0, 6.0, 7.0, 8.0],
+                             tile_year=2021, year_delta=-1,
+                             has_frame_2016=[True, False, True, False])
+    sink: list = []
+    val.score_against_lucas(df, _mock_frac_predict, num_classes=28, min_support=1,
+                            is_fraction=True, tile_years={"tileA": 2022}, per_point_sink=sink)
+    out = pd.DataFrame(sink).set_index("point_id")
+    assert out["Easting"].tolist() == [1.0, 2.0, 3.0, 4.0]
+    assert out["Northing"].tolist() == [5.0, 6.0, 7.0, 8.0]
+    assert set(out["year_delta"]) == {-1} and set(out["tile_year"]) == {2021}
+    assert out["has_frame_2016"].tolist() == [True, False, True, False]
+    # tall, gran, löv (trivial + adel) dominant; the mixed point's löv is 0.2 + 0.2 > 0.3
+    assert out["frac_argmax"].tolist() == [1, 2, 3, 3]
+
+
+def test_fraction_argmax_sums_trivial_and_adel_and_ties_go_to_the_first():
+    three = val.forest_shares([0.3, 0.3, 0.2], [0.3, 0.4, 0.2], [0.2, 0.0, 0.1], [0.2, 0.0, 0.1])
+    assert three[:, 2].tolist() == pytest.approx([0.4, 0.0, 0.2])
+    assert val.fraction_argmax(three).tolist() == [3, 2, 1]
