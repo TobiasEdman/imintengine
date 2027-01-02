@@ -1,0 +1,13 @@
+{
+  "id": "0201",
+  "subject": "R5 pilot: mark the public record closed and note where the outputs moved",
+  "description": "Tobias closed the R5 TESSERA pilot on 2026-12-28. On 2026-12-30 its outputs were copied from ice (mmm-nlp-group, PVC imint-data, /cephfs/r5) to icekube (prithvi-training-default, PVC training-data-cephfs, /cephfs/r5), verified by sha256 for all 9,558 files, and the ice copy was deleted on his go. Mark docs/experiments/r5_tessera_pilot.md and k8s/r5/README.md closed with the new location, and mark the R5 frame_2016 exception in CLAUDE.md as historical. Not in scope: any result or score (they stay private), any change to the R5 Jobs, scripts or config, any cluster action.",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/r5-closeout",
+  "created_at": "2026-12-30T17:20:00Z",
+  "updated_at": "2026-12-30T17:42:22Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-12-30T17:42:22Z"
+}
