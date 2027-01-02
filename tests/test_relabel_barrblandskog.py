@@ -5,8 +5,11 @@ and ``apply_override`` on random inputs, and on disk through the real
 ``build_labels.build_tile_label`` (raster + LPIS/SKS parquet) and the real
 ``distill_forest_labels.process_tile`` with a stub forward pass.
 """
+from collections import Counter
 from pathlib import Path
 import json
+import os
+import shutil
 import sys
 
 import geopandas as gpd
@@ -56,8 +59,8 @@ def test_distilled_rule_equals_override():
     new_nmd = schema.nmd2023_to_unified(raw)
     old_nmd = np.where(new_nmd == 28, 3, new_nmd).astype(np.uint8)
     head = rng.integers(0, 5, (32, 32))
-    old_distilled, _, _ = distill.apply_override(old_nmd, head, 4, 32)
-    new_distilled, _, _ = distill.apply_override(new_nmd, head, 4, 32)
+    old_distilled, _, _ = distill.apply_override(old_nmd, head, 4, 32, distill.R4_FOREST_CLASSES)
+    new_distilled, _, _ = distill.apply_override(new_nmd, head, 4, 32, distill.R4_FOREST_CLASSES)
     assert (old_distilled != old_nmd).any()
     np.testing.assert_array_equal(relabel.relabel_distilled(old_distilled, new_nmd), new_distilled)
 
@@ -121,8 +124,9 @@ def chain(tmp_path, monkeypatch):
         monkeypatch.setattr(distill, "head_predict_dense", lambda feat, head: np.random.default_rng(
             seed).integers(0, 5, feat.shape[:2]))
         out.mkdir()
-        status = distill.process_tile(str(tile), None, {"head_sha": "h1"}, None, SIZE - 4,
-                                      str(label_dir), str(out), Forward, store)
+        status = distill.process_tile(str(tile), None, {"head_sha": "h1", "classes_": np.arange(5)}, None,
+                                      SIZE - 4, str(label_dir), str(out), Forward, store,
+                                      distill.R4_FOREST_CLASSES)
         assert status["status"] == "ok", status
 
     with monkeypatch.context() as m:
@@ -239,10 +243,17 @@ def test_verify_separates_head_reruns_from_the_shortcut(chain):
     assert report["head_rerun_differs_px"] > 0 and not report["stored_reproduced"]
 
 
+def run_args(root: Path) -> list[str]:
+    return ["run", *args(root), "--nmd-out", str(root / "b28_nmd"), "--distill-out", str(root / "b28_distill")]
+
+
+def manifests(root: Path) -> list[Path]:
+    return [root / directory / relabel.MANIFEST for directory in ("b28_nmd", "b28_distill")]
+
+
 def test_run_writes_canonical_labels_and_resumes(chain):
     root, _ = chain
-    out = ["--nmd-out", str(root / "b28_nmd"), "--distill-out", str(root / "b28_distill")]
-    assert relabel.main(["run", *args(root), *out]) == 0
+    assert relabel.main(run_args(root)) == 0
     for produced, canonical in (("b28_nmd", "canon_nmd"), ("b28_distill", "canon_new")):
         written, expected = relabel.load(root / produced / "T1.npz"), relabel.load(root / canonical / "T1.npz")
         assert str(written["relabel_rule"]) == relabel.RULE
@@ -255,13 +266,157 @@ def test_run_writes_canonical_labels_and_resumes(chain):
     assert first["class_28_pixels"] > 0 and first["nmd_changed"] == first["class_28_pixels"]
     assert first["distilled_changed"] == first["class_28_pixels"]
     stamp = (root / "b28_distill" / "T1.npz").stat().st_mtime_ns
-    assert relabel.main(["run", *args(root), *out]) == 0
+    assert relabel.main(run_args(root)) == 0
     second = json.loads((root / "b28_distill" / relabel.MANIFEST).read_text())
     assert (second["written"], second["skipped_current"]) == (0, 1)
     assert {k: second[k] for k in ("nmd_changed", "distilled_changed", "class_28_pixels")} == \
            {k: first[k] for k in ("nmd_changed", "distilled_changed", "class_28_pixels")}
     assert (root / "b28_distill" / "T1.npz").stat().st_mtime_ns == stamp
     assert not list(root.rglob("*.tmp.npz"))
+
+
+@pytest.mark.parametrize("output, key", [("b28_nmd", "label"), ("b28_distill", "label"),
+                                         ("b28_distill", "nmd_area_ha")])
+def test_a_skipped_output_must_still_be_the_rule(chain, output, key):
+    """A current stamp skips the write, not the check: any key that differs refuses the run."""
+    root, _ = chain
+    assert relabel.main(run_args(root)) == 0
+    path = root / output / "T1.npz"
+    payload = relabel.load(path)
+    payload[key] = payload[key].copy()
+    payload[key][0, 0] = 9 if payload[key][0, 0] != 9 else 8
+    np.savez_compressed(path, **payload)                     # stamp intact, content not the rule's
+    with pytest.raises(ValueError, match="stored output is not the rule applied"):
+        relabel.main(run_args(root))
+    assert not any(p.exists() for p in manifests(root))      # the failed rerun left no done signal
+
+
+def full_disk(path, payload):
+    raise OSError("no space left")
+
+
+def test_a_rerun_that_fails_partway_leaves_no_manifest(chain, monkeypatch):
+    root, _ = chain
+    assert relabel.main(run_args(root)) == 0
+    (root / "b28_distill" / "T1.npz").unlink()               # the rerun has a tile to write
+    monkeypatch.setattr(relabel, "save_atomic", full_disk)
+    with pytest.raises(OSError, match="no space left"):
+        relabel.main(run_args(root))
+    assert not any(p.exists() for p in manifests(root))
+
+
+def test_the_manifest_appears_whole_or_not_at_all(chain, monkeypatch):
+    root, _ = chain
+    replace = os.replace
+
+    def interrupted(src, dst):
+        if Path(dst).name == relabel.MANIFEST:
+            raise OSError("interrupted")
+        replace(src, dst)
+    monkeypatch.setattr(relabel.os, "replace", interrupted)
+    with pytest.raises(OSError, match="interrupted"):
+        relabel.main(run_args(root))
+    assert (root / "b28_distill" / "T1.npz").is_file()       # the tiles were written
+    assert not any(p.exists() for p in manifests(root))
+
+
+def test_refuses_outputs_another_relabel_wrote(chain):
+    root, _ = chain
+    assert relabel.main(run_args(root)) == 0
+    before = [p.read_text() for p in manifests(root)]
+    shutil.copytree(root / "stored", root / "other")
+    with pytest.raises(ValueError, match="relabelled .* not "):
+        relabel.run(root / "nmd_old", root / "other", root / "b28_nmd", root / "b28_distill")
+    assert [p.read_text() for p in manifests(root)] == before   # not this run's to withdraw
+
+
+def test_a_failed_rerun_leaves_the_outputs_to_no_other_relabel(chain, monkeypatch):
+    """The owner record outlives the withdrawn manifest."""
+    root, _ = chain
+    assert relabel.main(run_args(root)) == 0
+    (root / "b28_distill" / "T1.npz").unlink()
+    with monkeypatch.context() as m:
+        m.setattr(relabel, "save_atomic", full_disk)
+        with pytest.raises(OSError, match="no space left"):
+            relabel.main(run_args(root))
+    assert not any(p.exists() for p in manifests(root))
+    shutil.copytree(root / "stored", root / "other")
+    with pytest.raises(ValueError, match="relabelled .* not "):
+        relabel.run(root / "nmd_old", root / "other", root / "b28_nmd", root / "b28_distill")
+    assert not any(p.exists() for p in manifests(root))
+    assert relabel.main(run_args(root)) == 0                   # the owner's rerun still goes through
+
+
+def test_refuses_outputs_with_sidecars_no_record_claims(chain):
+    root, _ = chain
+    (root / "b28_nmd").mkdir()
+    shutil.copy(root / "nmd_old" / "T1.npz", root / "b28_nmd" / "T1.npz")
+    with pytest.raises(ValueError, match="not known which relabel wrote them"):
+        relabel.main(run_args(root))
+    assert sorted(p.name for p in (root / "b28_nmd").iterdir()) == ["T1.npz"]
+    assert not (root / "b28_distill").exists()
+
+
+def test_adopts_outputs_whose_manifest_predates_the_owner_record(chain):
+    root, _ = chain
+    assert relabel.main(run_args(root)) == 0
+    for directory in ("b28_nmd", "b28_distill"):
+        (root / directory / relabel.OWNER).unlink()          # as the run before the record left them
+    assert relabel.main(run_args(root)) == 0
+    manifest = json.loads(manifests(root)[0].read_text())
+    for directory in ("b28_nmd", "b28_distill"):
+        assert json.loads((root / directory / relabel.OWNER).read_text()) == \
+               {key: manifest[key] for key in ("inputs", "outputs")}
+
+
+def test_run_has_no_subset_mode(chain):
+    """A subset run would publish its subset totals as the cohort's done signal."""
+    root, _ = chain
+    assert relabel.main(run_args(root)) == 0
+    before = [p.read_text() for p in manifests(root)]
+    with pytest.raises(SystemExit):
+        relabel.main([*run_args(root), "--tile-ids", "T1"])
+    assert [p.read_text() for p in manifests(root)] == before
+
+
+def test_run_hashes_each_source_and_reads_each_output_once(chain, monkeypatch):
+    root, _ = chain
+    assert relabel.main(run_args(root)) == 0
+    outputs = [root / directory / "T1.npz" for directory in ("b28_nmd", "b28_distill")]
+    stale = relabel.load(outputs[0]) | {"relabel_source_sha256": np.str_("stale")}
+    hashed, opened = Counter(), Counter()
+    digest, np_load = relabel.digest, np.load
+
+    def counted_digest(path):
+        hashed[path] += 1
+        return digest(path)
+
+    def counted_load(path, *args, **kwargs):
+        opened[Path(path)] += 1
+        return np_load(path, *args, **kwargs)
+    monkeypatch.setattr(relabel, "digest", counted_digest)
+    monkeypatch.setattr(np, "load", counted_load)
+
+    def rerun() -> dict:
+        return relabel.run(root / "nmd_old", root / "stored", root / "b28_nmd", root / "b28_distill")
+
+    assert rerun()["skipped_current"] == 1
+    assert sorted(hashed.values()) == [1, 1] and [opened[p] for p in outputs] == [1, 1]
+    np.savez_compressed(outputs[0], **stale)                 # the tile is rewritten
+    hashed.clear()
+    opened.clear()
+    assert rerun()["written"] == 1
+    assert sorted(hashed.values()) == [1, 1] and [opened[p] for p in outputs] == [1, 1]
+
+
+@pytest.mark.parametrize("values", [np.array([np.nan, 1], np.float32),
+                                    np.array([complex("nan"), 1j]),
+                                    np.array(["NaT", "2022-05-10"], "datetime64[D]"),
+                                    np.array(["NaT", 3], "timedelta64[s]")])
+def test_nan_and_nat_equal_themselves(values):
+    stored, expected = {"key": values}, {"key": values.copy()}
+    assert relabel.same_payload(stored, expected)
+    assert relabel.compare(expected, stored, "t", {}) == ([], [])
 
 
 def test_run_refuses_input_directories_and_orphans(chain):
