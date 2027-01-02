@@ -1,0 +1,13 @@
+{
+  "id": "0179",
+  "subject": "Prepare the r11 annual-map release from main",
+  "description": "Tobias said 'k\u00f6r' on 2026-11-29 to r11: render the annual-map service release r11 from main (2025 offered with HR-VPP 2024, the page and engine changes since r10), run the server dry run, then create it on review; acceptance audit, routing r10->r11, browser check. Retiring r10 is a delete and is asked separately. Deadline: end of 2026, as r10.",
+  "status": "claimed",
+  "coordination_authority": "sha256:d61716da3b867625cc52a5d79c0162098ed1d9b871876ec93017624e773502f1",
+  "branch": "agent/te/claude/lclu-r11",
+  "created_at": "2026-11-29T19:53:06Z",
+  "updated_at": "2026-11-29T19:53:20Z",
+  "claimed_by": "te-claude",
+  "runtime": "claude",
+  "claimed_at": "2026-11-29T19:53:20Z"
+}
